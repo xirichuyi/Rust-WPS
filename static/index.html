@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rust WPS</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%23187a4b'/><path d='M4 5h8M4 8h8M4 11h8M8 4v8' stroke='white' stroke-width='1.2'/></svg>">
+<link rel="stylesheet" href="/style.css">
+<style id="word-css"></style>
+<style id="print-css" media="print"></style>
+</head>
+<body>
+
+<main id="home" hidden>
+  <div class="home-head">
+    <h1>我的文件</h1>
+    <button id="btn-upload">打开本地文件</button>
+    <button id="btn-new" class="primary">新建表格</button>
+    <button id="btn-new-word" class="primary">新建文档</button>
+    <input id="file-input" type="file" accept=".docx,.xlsx,.csv,.txt" multiple hidden>
+  </div>
+  <div id="files"></div>
+</main>
+
+<div id="editor" hidden>
+  <header>
+    <button id="btn-home" class="icon" title="返回文件列表" aria-label="返回文件列表"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
+    <input id="doc-name" aria-label="文件名" spellcheck="false">
+    <span id="save-state"></span>
+    <span class="grow"></span>
+    <button id="btn-save">保存</button>
+    <button id="btn-export" aria-haspopup="true">下载</button>
+    <button id="btn-ai" class="primary" aria-pressed="true">AI 助手</button>
+  </header>
+
+  <div id="toolbar" class="toolbar for-sheet" role="toolbar" aria-label="格式">
+    <button class="icon" data-do="undo" title="撤销 (Ctrl+Z)" aria-label="撤销"><svg viewBox="0 0 16 16"><path d="M6 3 3 6l3 3M3 6h6a4 4 0 0 1 0 8H6"/></svg></button>
+    <button class="icon" data-do="redo" title="重做 (Ctrl+Y)" aria-label="重做"><svg viewBox="0 0 16 16"><path d="m10 3 3 3-3 3M13 6H7a4 4 0 0 0 0 8h3"/></svg></button>
+    <i></i>
+    <select id="num-fmt" title="数字格式" aria-label="数字格式">
+      <option value="general">常规</option>
+      <option value="#,##0">整数 1,234</option>
+      <option value="#,##0.00">数值 1,234.00</option>
+      <option value='"¥"#,##0.00'>人民币 ¥1,234.00</option>
+      <option value="0.00%">百分比 12.00%</option>
+      <option value="yyyy-mm-dd">日期 2026-01-31</option>
+      <option value='yyyy"年"m"月"d"日"'>日期 2026年1月31日</option>
+      <option value="" hidden>自定义</option>
+    </select>
+    <select id="font-size" title="字号" aria-label="字号"></select>
+    <i></i>
+    <button class="icon" data-toggle="bold" data-key="b" title="加粗 (Ctrl+B)" aria-label="加粗"><b>B</b></button>
+    <button class="icon" data-toggle="italic" data-key="i" title="斜体 (Ctrl+I)" aria-label="斜体"><em>I</em></button>
+    <button class="icon" data-toggle="underline" data-key="u" title="下划线 (Ctrl+U)" aria-label="下划线"><u>U</u></button>
+    <button class="icon" data-toggle="strike" data-key="s" title="删除线" aria-label="删除线"><s>S</s></button>
+    <button class="icon" data-pop="font_color" title="文字颜色" aria-label="文字颜色"><span class="swatch-a">A</span></button>
+    <button class="icon" data-pop="fill_color" title="填充颜色" aria-label="填充颜色"><svg viewBox="0 0 16 16"><path d="M3 8 8 3l5 5-5 5zM3 8h10" /><path d="M2 15h12" stroke="#f2b600" stroke-width="2"/></svg></button>
+    <button class="icon" data-pop="border" title="边框" aria-label="边框"><svg viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11zM8 2.5v11M2.5 8h11"/></svg></button>
+    <i></i>
+    <button class="icon" data-align="left" title="左对齐" aria-label="左对齐"><svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h7M2 12h10"/></svg></button>
+    <button class="icon" data-align="center" title="居中" aria-label="居中"><svg viewBox="0 0 16 16"><path d="M2 4h12M4.5 8h7M3 12h10"/></svg></button>
+    <button class="icon" data-align="right" title="右对齐" aria-label="右对齐"><svg viewBox="0 0 16 16"><path d="M2 4h12M7 8h7M4 12h10"/></svg></button>
+    <button class="icon" data-toggle="wrap" data-key="w" title="自动换行" aria-label="自动换行"><svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h9.5a2 2 0 0 1 0 4H8m1.5-1.5L8 12l1.5 1.5M2 12h3"/></svg></button>
+    <button data-do="merge" title="合并并居中，再点一次取消">合并</button>
+    <i></i>
+    <button data-do="sort-asc" title="按当前列升序">升序</button>
+    <button data-do="sort-desc" title="按当前列降序">降序</button>
+    <button data-do="freeze" title="冻结当前单元格上方的行和左侧的列，再点一次取消">冻结</button>
+  </div>
+
+  <div id="word-bar" class="toolbar for-word" role="toolbar" aria-label="文档格式">
+    <button class="icon" data-w="undo" title="撤销 (Ctrl+Z)" aria-label="撤销"><svg viewBox="0 0 16 16"><path d="M6 3 3 6l3 3M3 6h6a4 4 0 0 1 0 8H6"/></svg></button>
+    <button class="icon" data-w="redo" title="重做 (Ctrl+Y)" aria-label="重做"><svg viewBox="0 0 16 16"><path d="m10 3 3 3-3 3M13 6H7a4 4 0 0 0 0 8h3"/></svg></button>
+    <i></i>
+    <select id="w-style" title="段落样式" aria-label="段落样式"></select>
+    <select id="w-font" title="字体" aria-label="字体"></select>
+    <select id="w-size" title="字号" aria-label="字号"></select>
+    <i></i>
+    <button class="icon" data-w="b" title="加粗 (Ctrl+B)" aria-label="加粗"><b>B</b></button>
+    <button class="icon" data-w="i" title="斜体 (Ctrl+I)" aria-label="斜体"><em>I</em></button>
+    <button class="icon" data-w="u" title="下划线 (Ctrl+U)" aria-label="下划线"><u>U</u></button>
+    <button class="icon" data-w="s" title="删除线" aria-label="删除线"><s>S</s></button>
+    <button class="icon" data-w="color" title="文字颜色" aria-label="文字颜色"><span class="swatch-a">A</span></button>
+    <button class="icon" data-w="hl" title="突出显示" aria-label="突出显示"><span class="swatch-h">A</span></button>
+    <button class="icon" data-w="clear" title="清除格式" aria-label="清除格式"><svg viewBox="0 0 16 16"><path d="M3 3h8M7 3 5.5 10M2 13h5M10 10l4 4M14 10l-4 4"/></svg></button>
+    <i></i>
+    <button class="icon" data-w="left" title="左对齐 (Ctrl+L)" aria-label="左对齐"><svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h7M2 12h10"/></svg></button>
+    <button class="icon" data-w="center" title="居中 (Ctrl+E)" aria-label="居中"><svg viewBox="0 0 16 16"><path d="M2 4h12M4.5 8h7M3 12h10"/></svg></button>
+    <button class="icon" data-w="right" title="右对齐 (Ctrl+R)" aria-label="右对齐"><svg viewBox="0 0 16 16"><path d="M2 4h12M7 8h7M4 12h10"/></svg></button>
+    <button class="icon" data-w="justify" title="两端对齐 (Ctrl+J)" aria-label="两端对齐"><svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
+    <i></i>
+    <button class="icon" data-w="bullet" title="项目符号" aria-label="项目符号"><svg viewBox="0 0 16 16"><path d="M6 4h8M6 8h8M6 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></svg></button>
+    <button class="icon" data-w="decimal" title="编号" aria-label="编号"><svg viewBox="0 0 16 16"><path d="M7 4h7M7 8h7M7 12h7M2 3l1-.5V6M2 10h2l-2 3h2"/></svg></button>
+    <button class="icon" data-w="out" title="减少缩进" aria-label="减少缩进"><svg viewBox="0 0 16 16"><path d="M2 3h12M8 6.5h6M8 9.5h6M2 13h12M5 6 3 8l2 2"/></svg></button>
+    <button class="icon" data-w="in" title="增加缩进" aria-label="增加缩进"><svg viewBox="0 0 16 16"><path d="M2 3h12M8 6.5h6M8 9.5h6M2 13h12M3 6l2 2-2 2"/></svg></button>
+    <button data-w="spacing" title="行距、首行缩进、段落间距">行距</button>
+    <i></i>
+    <button data-w="table" title="插入表格；光标在表格里时，修改表格">表格</button>
+    <button data-w="image">图片</button>
+    <button data-w="link">链接</button>
+    <button data-w="pb" title="分页符 (Ctrl+Enter)">分页</button>
+    <button data-w="page" title="纸张、页边距、页眉页脚、页码">页面</button>
+    <button data-w="toc" title="插入目录，或按现在的标题和页码更新目录">目录</button>
+    <button data-w="tpl" title="按别人给的模板文件重新排版，例如学校的论文模板">套用模板</button>
+    <button data-w="find" title="查找和替换 (Ctrl+F)">查找</button>
+    <input id="image-input" type="file" accept="image/*" multiple hidden>
+  </div>
+  <div id="find" class="for-word" hidden>
+    <input id="find-text" placeholder="查找" aria-label="查找"><span id="find-count"></span>
+    <button data-find="prev">上一个</button><button data-find="next">下一个</button>
+    <input id="find-to" placeholder="替换为" aria-label="替换为">
+    <button data-find="one">替换</button><button data-find="all">全部替换</button><span class="grow"></span><button data-find="close" class="quiet">关闭</button>
+  </div>
+  <div id="formula-bar" class="for-sheet">
+    <input id="cell-ref" aria-label="单元格位置" spellcheck="false">
+    <input id="formula" aria-label="单元格内容" spellcheck="false" autocomplete="off">
+  </div>
+
+  <div id="work">
+    <div id="sheet">
+      <div id="notice" hidden></div>
+      <div id="grid" class="for-sheet"></div>
+      <div id="page-view" class="for-word"><div id="paper"><div id="pages" aria-hidden="true"></div><div id="doc"></div></div></div>
+      <footer class="for-word"><div id="word-stats"></div></footer>
+      <footer id="sheet-foot" class="for-sheet">
+        <button id="add-sheet" class="icon" title="新建工作表" aria-label="新建工作表"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+        <div id="tabs" role="tablist"></div>
+        <div id="stats"></div>
+      </footer>
+    </div>
+
+    <aside id="ai" aria-label="AI 助手">
+      <div id="chat" aria-live="polite"></div>
+      <form id="ask">
+        <div id="scope"></div>
+        <textarea id="prompt" rows="3" placeholder="说说想怎么改，例如：把表头改成深蓝色，金额保留两位小数"></textarea>
+        <div class="row">
+          <button type="button" id="chat-clear" class="quiet">清空对话</button>
+          <span class="grow"></span>
+          <button type="submit" id="send" class="primary">发送</button>
+        </div>
+      </form>
+    </aside>
+  </div>
+</div>
+
+<div id="popup" hidden></div>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
