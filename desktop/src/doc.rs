@@ -249,23 +249,20 @@ impl Page {
         self.rev += 1;
     }
     /// 底部状态栏：页数、字数、缩放
-    pub fn status(&mut self, ui: &mut Ui<'_>) {
-        ui.row().w_fill().h(34).pl(14).pr(8).gap(16).items_center().children(|ui| {
-            ui.text(format_args!("第 {} 页，共 {} 页", self.page_now(), self.lay.pages.len())).text_sm().muted();
-            ui.text(format_args!("{} 字", self.words.1)).text_sm().muted();
-            ui.spacer();
-            ui.row().gap(2).items_center().children(|ui| {
-                if tool(ui, IconName::Minus, "缩小", false).clicked() { self.set_zoom(self.zoom - 0.1); }
-                let b = word(ui, &format!("{:.0}%", self.zoom * 100.0), "缩放：按住 Ctrl 滚动滚轮也可以", false).response();
-                ui.dropdown_menu(&b).children(|ui| {
-                    for z in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] { if ui.menu_item(format_args!("{:.0}%", z * 100.0)).clicked() { self.set_zoom(z); } }
-                    ui.menu_separator();
-                    if ui.menu_item("适合宽度").clicked() { self.set_zoom((self.size.0 - 60.0) / self.lay.w.max(1.0)); }
-                });
-                if tool(ui, IconName::Plus, "放大", false).clicked() { self.set_zoom(self.zoom + 0.1); }
-            });
+    pub fn status(&self) -> String { format!("第 {} / {} 页　{} 字", self.page_now(), self.lay.pages.len(), self.words.1) }
+    pub fn zoomer(&mut self, ui: &mut Ui<'_>) {
+        if tool(ui, IconName::Minus, "缩小", false).clicked() { self.set_zoom(self.zoom - 0.1); }
+        let b = word(ui, &format!("{:.0}%", self.zoom * 100.0), "缩放：按住 Ctrl 滚动滚轮也可以", false).response();
+        ui.dropdown_menu(&b).children(|ui| {
+            for z in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] { if ui.menu_item(format_args!("{:.0}%", z * 100.0)).clicked() { self.set_zoom(z); } }
+            ui.menu_separator();
+            if ui.menu_item("适合宽度").clicked() { self.set_zoom((self.size.0 - 60.0) / self.lay.w.max(1.0)); }
         });
+        if tool(ui, IconName::Plus, "放大", false).clicked() { self.set_zoom(self.zoom + 0.1); }
     }
+    /// 首页缩略图：只画第一页。返回纸的宽
+    pub fn pose(&mut self, fs: &cpui::FontSystem) -> f32 { self.focused = false; self.relayout(fs); self.lay.w }
+    pub fn mini(&self, f: &mut Frame<'_>) { self.paint(f, Rect::new(-self.left(), -self.lay.page_top(0), self.lay.w + 200.0, self.lay.ph)); }
 
     // ======== 正文 ========
     pub fn ui(&mut self, ui: &mut Ui<'_>) {
@@ -524,7 +521,7 @@ impl Page {
     // ======== 绘制 ========
     pub fn paint(&self, f: &mut Frame<'_>, area: Rect) {
         f.within(area, |f| {
-            f.rect(area, BG);
+            f.rect(area, DESK_WORD);
             let (ox, oy) = (area.x + self.left(), area.y - self.scroll.1);
             let z = self.zoom;
             let (a, b) = self.ed.range();
@@ -533,7 +530,7 @@ impl Page {
                 let top = oy + self.lay.page_top(i) * z;
                 if top > area.y + area.h || top + self.lay.ph * z < area.y { continue; }
                 let paper = Rect::new(ox, top, self.lay.w * z, self.lay.ph * z);
-                f.rounded(Rect::new(paper.x - 1.0, paper.y - 1.0, paper.w + 2.0, paper.h + 2.0), 2.0, LINE);
+                for (d, a) in [(5.0, 0.03), (3.0, 0.04), (1.0, 0.07)] { f.rounded(Rect::new(paper.x - d, paper.y - d + 2.0, paper.w + d * 2.0, paper.h + d * 2.0), 3.0 + d, Color::hex(0x13235e).alpha(a)); }
                 f.rounded(paper, 2.0, WHITE);
                 self.header(f, paper, &p.head, true);
                 self.header(f, paper, &p.foot, false);
@@ -543,7 +540,7 @@ impl Page {
                 let size = self.lay.leaf(&self.ed.head.path).map_or(14.0, |l| { let p = &self.lay.leaves[l].pb; p.lines[crate::layout::line_of(p, self.ed.head.off)].size }) * z;
                 let (x, y, h) = (area.x + x, area.y + y + (h - size * 1.25) / 2.0, size * 1.25);
                 if self.words.1 == 0 && self.preedit.is_empty() && self.ed.blocks.len() == 1 && self.ed.blocks[0].kind == "para" && self.ed.blocks[0].content.is_empty() {
-                    f.text(Font::new(fonts::kind(SONG), size), (x + 4.0, y + h * 0.5 + size * 0.36), "在这里写，或在右边告诉 AI 你想写什么", Color::hex(0xa1a1aa), area);
+                    f.text(Font::new(fonts::kind(SONG), size), (x + 4.0, y + h * 0.5 + size * 0.36), "在这里写，或在下面告诉 AI 你想写什么", Color::hex(0xa1a1aa), area);
                 }
                 if !self.preedit.is_empty() {
                     let font = Font::new(fonts::kind(SONG), size);

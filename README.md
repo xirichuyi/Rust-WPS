@@ -17,8 +17,9 @@ cargo build --release -p rust-wps-desktop
 新建的文件放在“文档/Rust WPS”，用 `--dir 文件夹` 可以换地方。从别处打开的 docx、xlsx 会保存回原处；第一次保存前，如果文件里有不支持的内容，会在同一文件夹的“原始备份”里留一份原件。csv 会转成 xlsx。
 
 - 可以同时开多个文件，用顶部标签切换；`Ctrl+W` 关闭，没保存的会先问。
-- 首页可以按文档、表格分类，也能搜索文件名。“套用模板”会带着你先选论文、再选模板。
-- 在选中的内容上点右键选“让 AI 改这里”，或按 `Ctrl+K`，直接告诉 AI 怎么改。
+- 看颜色就知道在做什么：首页是深蓝桌面，写文档是蓝桌面，做表格是绿桌面。
+- 首页直接显示每个文件第一页的样子。说一句话就能让 AI 起稿，也可以拿一张白纸自己写；文件能按类型筛选、按名字搜索。“套用模板”会带着你先选论文、再选模板。
+- 在选中的内容上点右键选“让 AI 改这里”，或按 `Ctrl+K`，在底部的输入条里告诉 AI 怎么改。
 - 文档可以缩放：右下角的百分比，或按住 `Ctrl` 滚动滚轮。
 
 目前只在 Linux（arm64）上编译和测试过，macOS、Windows 还没试。Linux 上“打开文件”需要系统的文件选择器（xdg-desktop-portal、zenity 或 kdialog 之一），也可以把文件拖进窗口。
@@ -98,10 +99,12 @@ ant auth login   # 或设置 ANTHROPIC_API_KEY。ant 命令行：https://platfor
 | `src/store.rs` | 文件读写 |
 | `desktop/src/layout.rs` | 客户端的文档排版：分行、表格、分页 |
 | `desktop/src/edit.rs` | 客户端的文档编辑：光标、选区、撤销、修改命令 |
-| `desktop/src/doc.rs`、`sheet.rs`、`app.rs` | 客户端的文档界面、表格界面、首页和 AI 面板 |
+| `desktop/src/doc.rs`、`sheet.rs`、`app.rs` | 客户端的文档界面、表格界面、首页和 AI 对话 |
+| `desktop/src/thumbs.rs`、`look.rs` | 首页缩略图、配色 |
 | `src/main.rs` | 网页版的 HTTP 接口 |
 | `static/grid.js` | 画布网格 |
-| `static/app.js` | 文件列表、表格编辑、AI 面板 |
+| `static/app.js` | 首页、表格编辑、AI 对话 |
+| `static/thumbs.js` | 首页缩略图 |
 | `static/word.js`、`word-schema.js` | 文档编辑器：分页、工具栏、样式渲染 |
 | `static/vendor/prosemirror.js` | [ProseMirror](https://prosemirror.net) 编辑内核，打包方法见同目录 `LICENSE.txt` |
 | `vendor/ironcalc_base` | 打过补丁的 [IronCalc](https://github.com/ironcalc/ironcalc) 计算引擎，见其中的 `PATCH.md` |

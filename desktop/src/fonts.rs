@@ -20,20 +20,24 @@ pub const FAMILIES: [(&str, bool, &[&str]); 14] = [
 ];
 pub const SONG: u8 = 0;
 const TIMES: u8 = 7;
+/// cpui 最多认 8 组字体（FontSet::MAX_STACKS），超出的会变成界面字体，所以相近的字体共用一组
+const STACKS: [u8; 8] = [0, 1, 2, 3, 4, 7, 8, 11];
+const USES: [u8; 14] = [0, 1, 2, 3, 4, 4, 0, 5, 6, 6, 5, 7, 5, 6];
 
 pub fn set() -> FontSet {
     let names = |l: &[&str]| l.iter().map(|n| FontSpec::Name((*n).into())).collect::<Vec<_>>();
     let mut set = FontSet::default();
-    let mut ui = names(&["PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC"]);
+    // Linux 上找不到的名字会被系统换成别的字体，所以只列本系统有的
+    let mut ui = names(if cfg!(target_os = "macos") { &["PingFang SC"] } else if cfg!(windows) { &["Microsoft YaHei UI", "Microsoft YaHei"] } else { &["Noto Sans CJK SC", "Source Han Sans SC"] });
     ui.append(&mut set.ui);
     set.ui = ui;
-    set.stacks = FAMILIES.iter().map(|(_, _, l)| FontStack::proportional(names(l))).collect();
+    set.stacks = STACKS.iter().map(|i| FontStack::proportional(names(FAMILIES[*i as usize].2))).collect();
     set.cjk_language = Some("zh-CN".into());
     set
 }
 
 pub fn kind(i: u8) -> FontKind {
-    FontKind::Custom(i)
+    FontKind::Custom(USES.get(i as usize).copied().unwrap_or(0))
 }
 
 /// 文档写的字体名对应到表里的哪一个；不认识的按宋体或 Times 显示，保存时名字不变。

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::SystemTime;
 
-use cpui::{App, Color, CursorIcon, FileDialog, Frame, IconName, Rect, Shortcut, Ui, Window};
+use cpui::{App, Color, CursorIcon, FileDialog, Frame, IconName, Painter, Rect, Shortcut, Ui, Window};
 use rust_wps::ai::{Ai, Ask, Assist};
 use rust_wps::range::rect_name;
 use rust_wps::store::{Doc, Store, is_word};
@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::doc::{self, Page};
 use crate::look::*;
 use crate::sheet::{self, Sheet};
+use crate::thumbs::{self, Thumbs};
 
 enum View { Home, Sheet(Box<Sheet>), Word(Box<Page>) }
 struct Open { store: Arc<Store>, name: String }
@@ -21,7 +22,7 @@ struct Open { store: Arc<Store>, name: String }
 struct Tab { store: Arc<Store>, name: String, parked: Option<(View, Vec<(Who, String)>, Option<Vec<&'static str>>)> }
 impl Tab { fn is(&self, store: &Arc<Store>, name: &str) -> bool { Arc::ptr_eq(&self.store, store) && self.name == name } }
 /// 首页的一行。path 有值的是别处的文件
-struct Item { name: String, path: Option<PathBuf>, place: String, modified: u64, size: u64, dirty: bool }
+struct Item { name: String, path: Option<PathBuf>, modified: u64, size: u64, dirty: bool }
 #[derive(PartialEq, Clone, Copy)]
 enum Kind { All, Word, Sheet }
 #[derive(PartialEq, Clone, Copy)]
@@ -40,6 +41,9 @@ pub struct Wps {
     search: String,
     recent: Vec<PathBuf>,
     listed: bool,
+    thumbs: Thumbs,
+    /// 首页那句话要写成表格
+    as_sheet: bool,
     // AI
     ai: Arc<Ai>,
     runtime: Option<tokio::runtime::Runtime>,
@@ -67,7 +71,7 @@ impl Wps {
         let model = std::env::var("RUST_WPS_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or("claude-opus-5-6".into());
         Ok(Wps {
             stores: HashMap::from([(home.dir.canonicalize().unwrap_or(home.dir.clone()), home.clone())]), home,
-            view: View::Home, open: None, tabs: vec![], tz: iana_time_zone::get_timezone().unwrap_or("Asia/Shanghai".into()), files: vec![], kind: Kind::All, search: String::new(), recent, listed: false,
+            view: View::Home, open: None, tabs: vec![], tz: iana_time_zone::get_timezone().unwrap_or("Asia/Shanghai".into()), files: vec![], kind: Kind::All, search: String::new(), recent, listed: false, thumbs: Thumbs::default(), as_sheet: false,
             ai: Arc::new(Ai { model }), runtime: None, running: None, panel: true, chat: vec![], prompt: String::new(), focus_ai: false,
             rename: None, shut: None, trash: None, report: None, closing: None, warned: None, quit: false, start,
         })
@@ -212,6 +216,7 @@ impl Wps {
             View::Home => return,
         }
         self.chat.push((Who::Me, text));
+        self.panel = true;
         self.prompt.clear();
     }
     fn launch<T: Assist + Send + Sync + 'static>(&mut self, ui: &Ui<'_>, d: Arc<Doc<T>>, ask: Ask) where Doc<T>: Send + Sync {
@@ -264,7 +269,7 @@ impl Wps {
     // ======== 首页 ========
     fn list(&mut self) -> Result<(), String> {
         self.files = self.home.list()?.iter().map(|f| Item {
-            name: f["name"].as_str().unwrap_or("").into(), path: None, place: "我的文件".into(),
+            name: f["name"].as_str().unwrap_or("").into(), path: None,
             modified: f["modified"].as_u64().unwrap_or(0), size: f["size"].as_u64().unwrap_or(0), dirty: f["dirty"] == true,
         }).collect();
         for p in &self.recent {
@@ -272,124 +277,147 @@ impl Wps {
             let modified = m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let dirty = self.tabs.iter().any(|t| t.name == name && t.store.dir.join(&name) == *p && match &t.parked { Some((View::Word(w), ..)) => w.dirty(), Some((View::Sheet(s), ..)) => s.doc.book().dirty(), _ => false });
-            self.files.push(Item { name, place: p.parent().map(|d| d.display().to_string()).unwrap_or_default(), path: Some(p.clone()), modified, size: m.len(), dirty });
+            self.files.push(Item { name, path: Some(p.clone()), modified, size: m.len(), dirty });
         }
         self.files.sort_by_key(|f| std::cmp::Reverse(f.modified));
         self.listed = true;
         Ok(())
     }
     fn pick_file(ui: &mut Ui<'_>) { ui.show_file_dialog("open", FileDialog::open_file().title("打开文件").filter("文档和表格", &["docx", "xlsx", "csv"])); }
+    /// 首页：一张深蓝书桌，上面摆着白纸和你的文件
     fn home(&mut self, ui: &mut Ui<'_>) -> Result<(), String> {
         if !self.listed { self.list()?; }
+        let want = self.files.iter().map(|f| (self.path_of(f), f.modified, f.size)).collect();
+        self.thumbs.want(want, ui);
         let mut act: Option<Result<(), String>> = None;
-        ui.row().fill().children(|ui| {
-            ui.column().w(200).h_fill().px(12).py(16).gap(2).children(|ui| {
-                let words = self.files.iter().filter(|f| is_word(&f.name)).count();
-                ui.sidebar_item(&mut self.kind, Kind::All, "全部文件").icon(IconName::Files).badge(self.files.len());
-                ui.sidebar_item(&mut self.kind, Kind::Word, "文档").icon(IconName::FileText).badge(words);
-                ui.sidebar_item(&mut self.kind, Kind::Sheet, "表格").icon(IconName::Table).badge(self.files.len() - words);
-                ui.spacer();
-                ui.column().w_fill().px(8).gap(2).children(|ui| {
-                    ui.text("新文件保存在").text_sm().muted();
-                    ui.text(self.home.dir.display()).text_sm().muted().truncate().w_fill().tooltip(self.home.dir.display());
-                });
-            });
-            ui.vertical_separator();
-            ui.scroll().fill().min_w(0).children(|ui| {
-                ui.column().w_fill().max_w(960).px(32).pt(24).pb(40).self_center().children(|ui| {
-                    ui.row().w_fill().gap(12).children(|ui| for (k, icon, t, sub) in [(0, IconName::FileText, "新建文档", "论文、报告、通知"), (1, IconName::Table, "新建表格", "数据、公式、统计"), (2, IconName::Brush, "套用模板", "论文改成学校格式"), (3, IconName::FolderOpen, "打开文件", "docx、xlsx、csv")] {
-                        let (_, r) = ui.key(k, |ui| ui.row().w_fill().min_w(0).h(68).px(14).gap(12).items_center().rounded(8).border(1, LINE).hover(|s| s.border(1, LINE_2).bg(BG)).children_with_response(|ui| {
-                            ui.icon(icon).size(20).text_color(BLUE);
-                            ui.column().min_w(0).gap(1).children(|ui| { ui.text(t).font_medium().truncate(); ui.text(sub).text_sm().muted().truncate(); });
-                        }));
+        ui.scroll().fill().children(|ui| {
+            ui.column().w_fill().max_w(1080).px(44).pt(34).pb(48).self_center().children(|ui| {
+                ui.text("今天要做点什么？").font(crate::fonts::kind(crate::fonts::SONG)).font_bold().text_size(34.0).text_color(WHITE);
+                ui.row().w_fill().pt(22).gap(26).items_end().children(|ui| {
+                    card(ui.column().w_fill().min_w(0).h(168).p(16).gap(10), 16).children(|ui| {
+                        let hint = if self.as_sheet { "说说要一张什么表，例如：三月班费收支表，带合计和结余" } else { "说说要写什么，例如：一份社团招新通知，附报名方式" };
+                        let t = ui.textarea(&mut self.prompt).unframed().multiline(3).max_rows(3).w_fill().placeholder(hint).aria_label("想做什么").response();
+                        if std::mem::take(&mut self.focus_ai) { ui.focus(&t); }
+                        let go = t.focused() && ui.shortcut_pressed(Shortcut::command(cpui::Key::Enter));
+                        ui.spacer();
+                        ui.row().w_fill().gap(8).items_center().children(|ui| {
+                            ui.segmented(&mut self.as_sheet).aria_label("写成什么").children(|g| { g.item(false, "写文档"); g.item(true, "做表格"); });
+                            ui.spacer();
+                            let empty = self.prompt.trim().is_empty();
+                            if ui.button("让 AI 起稿").primary().icon(IconName::Sparkle).disabled(empty).clicked() || go && !empty {
+                                // 先建好文件再让 AI 写，写到一半也能看见、能停
+                                let r = self.new_file(if self.as_sheet { "sheet" } else { "word" });
+                                if r.is_ok() { self.send(ui); }
+                                act = Some(r);
+                            }
+                        });
+                    });
+                    for (k, t) in [(0, "空白文档"), (1, "空白表格"), (2, "套用模板")] { ui.key(k, |ui| ui.column().items_center().gap(10).children(|ui| {
+                        let r = ui.canvas(104, 138).aria_label(t).paint(|p| sample(p, k));
                         if r.hovered() { ui.set_cursor(CursorIcon::Pointer); }
                         if r.clicked() { match k {
                             0 => act = Some(self.new_file("word")),
                             1 => act = Some(self.new_file("sheet")),
-                            2 => ui.show_file_dialog("paper", FileDialog::open_file().title("第一步：选择你的论文").filter("Word 文档", &["docx"])),
-                            _ => Self::pick_file(ui),
+                            _ => ui.show_file_dialog("paper", FileDialog::open_file().title("第一步：选择你的论文").filter("Word 文档", &["docx"])),
                         } }
-                    });
-                    ui.row().w_fill().pt(32).pb(12).gap(12).items_center().children(|ui| {
-                        ui.heading(match self.kind { Kind::All => "全部文件", Kind::Word => "文档", Kind::Sheet => "表格" });
-                        ui.spacer();
-                        ui.text_input(&mut self.search).small().w(220).placeholder("搜索文件名").aria_label("搜索文件名");
-                    });
-                    let q = self.search.trim().to_lowercase();
-                    let files = std::mem::take(&mut self.files);
-                    let list: Vec<&Item> = files.iter().filter(|f| match self.kind { Kind::All => true, k => is_word(&f.name) == (k == Kind::Word) } && f.name.to_lowercase().contains(&q)).collect();
-                    ui.column().w_fill().rounded(8).border(1, LINE).children(|ui| {
-                        if list.is_empty() {
-                            ui.column().w_fill().items_center().gap(4).py(64).children(|ui| {
-                                ui.text(if q.is_empty() { "还没有文件" } else { "没有找到" }).font_medium();
-                                ui.text(if q.is_empty() { "从上面新建一个，或者把 docx、xlsx 拖到窗口里" } else { "换个词试试" }).text_sm().muted();
-                            });
-                            return;
-                        }
-                        ui.row().w_fill().h(34).px(14).gap(16).items_center().children(|ui| {
-                            ui.text("名称").text_sm().muted().font_medium().w_fill();
-                            for (t, w) in [("位置", 180), ("修改时间", 88)] { ui.text(t).text_sm().muted().font_medium().w(w); }
-                            ui.row().w(60).justify_end().children(|ui| { ui.text("大小").text_sm().muted().font_medium(); });
-                        });
-                        ui.separator();
-                        ui.column().w_fill().py(4).children(|ui| for f in list { ui.key((&f.name, &f.place), |ui| {
-                            let (_, r) = ui.row().w_fill().h(38).px(14).gap(16).items_center().hover(|s| s.bg(BG)).children_with_response(|ui| {
-                                ui.row().w_fill().min_w(0).gap(10).items_center().children(|ui| {
-                                    ui.icon(icon(&f.name)).size(16).text_color(MUTED);
-                                    ui.text(stem(&f.name)).truncate();
-                                    if f.dirty { ui.row().size(6, 6).rounded_full().bg(BLUE).children(|_| {}); ui.text("未保存").text_sm().text_color(BLUE); }
-                                });
-                                ui.text(&f.place).text_sm().muted().truncate().w(180);
-                                ui.text(ago(f.modified)).text_sm().muted().w(88);
-                                ui.row().w(60).justify_end().children(|ui| { ui.text(size(f.size)).text_sm().muted().tabular_nums(true); });
-                            });
-                            if r.hovered() { ui.set_cursor(CursorIcon::Pointer); }
-                            let mut open = r.clicked();
-                            ui.context_menu(&r).children(|ui| {
-                                if ui.menu_item("打开").clicked() { open = true; }
-                                if let Some(p) = &f.path {
-                                    if ui.menu_item("从列表中移除").clicked() { self.recent.retain(|x| x != p); self.keep_recent(); self.listed = false; }
-                                } else {
-                                    if ui.menu_item("重命名…").clicked() { self.rename = Some((self.home.clone(), f.name.clone(), stem(&f.name).into())); }
-                                    ui.menu_separator();
-                                    if ui.menu_item("移到回收站").danger().clicked() { self.trash = Some(f.name.clone()); }
-                                }
-                            });
-                            if open { act = Some(match &f.path { Some(p) => self.open_path(p), None => self.show(self.home.clone(), f.name.clone()) }); }
-                        }); });
-                    });
-                    if self.files.is_empty() { self.files = files; }
+                        ui.text(t).font_medium().text_color(WHITE);
+                    })); }
                 });
+                ui.row().w_fill().pt(42).pb(20).gap(6).items_center().children(|ui| {
+                    for (k, t) in [(Kind::All, "全部"), (Kind::Word, "文档"), (Kind::Sheet, "表格")] { ui.key(t, |ui| {
+                        let on = self.kind == k;
+                        let (_, r) = ui.row().h(30).px(14).items_center().rounded_full().when(on, |r| r.bg(WHITE)).when(!on, |r| r.hover(|s| s.bg(WHITE.alpha(0.14)))).children_with_response(|ui| { ui.text(t).font_medium().text_color(if on { BLUE } else { WHITE }); });
+                        if r.hovered() { ui.set_cursor(CursorIcon::Pointer); }
+                        if r.clicked() { self.kind = k; }
+                    }); }
+                    ui.spacer();
+                    ui.with_theme(cpui::Theme { foreground: WHITE, muted_foreground: WHITE.alpha(0.72), ..theme() }, |ui| {
+                        ui.row().w(230).h(32).px(12).gap(6).items_center().rounded_full().bg(WHITE.alpha(0.14)).children(|ui| {
+                            ui.icon(IconName::Search).size(15).text_color(WHITE.alpha(0.8));
+                            ui.text_input(&mut self.search).unframed().small().w_fill().placeholder("找文件").aria_label("搜索文件名");
+                        });
+                    });
+                    let (_, r) = ui.row().h(32).px(14).gap(7).items_center().rounded_full().bg(WHITE.alpha(0.14)).hover(|s| s.bg(WHITE.alpha(0.24))).children_with_response(|ui| {
+                        ui.icon(IconName::FolderOpen).size(15).text_color(WHITE);
+                        ui.text("打开文件").font_medium().text_color(WHITE);
+                    });
+                    if r.hovered() { ui.set_cursor(CursorIcon::Pointer); }
+                    if r.clicked() { Self::pick_file(ui); }
+                });
+                let q = self.search.trim().to_lowercase();
+                let files = std::mem::take(&mut self.files);
+                let list: Vec<&Item> = files.iter().filter(|f| match self.kind { Kind::All => true, k => is_word(&f.name) == (k == Kind::Word) } && f.name.to_lowercase().contains(&q)).collect();
+                if list.is_empty() {
+                    ui.column().w_fill().gap(6).py(40).children(|ui| {
+                        ui.text(if q.is_empty() { "桌上还是空的" } else { "没有找到" }).font_medium().text_color(WHITE);
+                        ui.text(if q.is_empty() { "拿一张白纸开始，或者把 docx、xlsx 拖进来" } else { "换个词试试" }).text_color(WHITE.alpha(0.72));
+                    });
+                }
+                ui.row().w_fill().flex_wrap().gap(32).items_end().children(|ui| for f in list { ui.key((&f.name, &f.path), |ui| {
+                    let (w, h) = if is_word(&f.name) { thumbs::WORD } else { thumbs::SHEET };
+                    let path = self.path_of(f);
+                    let (_, r) = ui.column().w(w).gap(11).children_with_response(|ui| {
+                        ui.row().size(w, h).rounded(4).bg(WHITE).shadow(14, 5, Color::hex(0x0a1748).alpha(0.38)).children(|ui| match self.thumbs.get(&path, f.modified) {
+                            Some(b) => { ui.image(b).size(w, h); }
+                            None => { ui.row().size(w, h).items_center().justify_center().children(|ui| { ui.icon(icon(&f.name)).size(30).text_color(LINE_2); }); }
+                        });
+                        ui.column().w_fill().gap(2).children(|ui| {
+                            ui.row().max_w(w).gap(6).items_center().children(|ui| {
+                                if f.dirty { ui.row().size(7, 7).rounded_full().bg(Color::hex(0xffc53d)).children(|_| {}); }
+                                ui.text(stem(&f.name)).font_medium().text_color(WHITE).truncate().tooltip(path.display());
+                            });
+                            let when = ago(f.modified);
+                            ui.text(if f.dirty { "未保存" } else { &when }).text_sm().text_color(WHITE.alpha(0.72));
+                        });
+                    });
+                    if r.hovered() { ui.set_cursor(CursorIcon::Pointer); }
+                    let mut open = r.clicked();
+                    ui.context_menu(&r).children(|ui| {
+                        if ui.menu_item("打开").clicked() { open = true; }
+                        if let Some(p) = &f.path {
+                            if ui.menu_item("从首页移除").clicked() { self.recent.retain(|x| x != p); self.keep_recent(); self.listed = false; }
+                        } else {
+                            if ui.menu_item("重命名…").clicked() { self.rename = Some((self.home.clone(), f.name.clone(), stem(&f.name).into())); }
+                            ui.menu_separator();
+                            if ui.menu_item("移到回收站").danger().clicked() { self.trash = Some(f.name.clone()); }
+                        }
+                    });
+                    if open { act = Some(match &f.path { Some(p) => self.open_path(p), None => self.show(self.home.clone(), f.name.clone()) }); }
+                }); });
+                if self.files.is_empty() { self.files = files; }
             });
         });
         act.unwrap_or(Ok(()))
     }
+    fn path_of(&self, f: &Item) -> PathBuf { f.path.clone().unwrap_or_else(|| self.home.dir.join(&f.name)) }
 
-    // ======== 标题栏：首页、打开的文件、保存和 AI ========
+    // ======== 标题栏：首页、打开的文件、保存 ========
     fn title_bar(&mut self, ui: &mut Ui<'_>) -> Result<(), String> {
         let mut act = Ok(());
         let dirty = self.dirty();
         let bar = ui.title_bar_insets();
-        ui.row().w_fill().h(bar.height.max(44.0)).pl(bar.left + 8.0).pr(bar.right + 8.0).gap(4).items_center().drag_window().children(|ui| {
+        ui.row().w_fill().h(bar.height.max(48.0)).pl(bar.left + 8.0).pr(bar.right + 8.0).gap(4).items_center().drag_window().children(|ui| {
             let home = self.open.is_none();
-            if ui.button("首页").small().icon(IconName::Home).variant(if home { cpui::ButtonVariant::Secondary } else { cpui::ButtonVariant::Ghost }).clicked() && !home { act = self.go_home(); }
-            if !self.tabs.is_empty() { gap(ui); }
+            // 深色桌面上用白字，浅色桌面上用深字
+            let (ink, veil) = if home { (WHITE, WHITE.alpha(0.14)) } else { (TEXT, WHITE.alpha(0.5)) };
+            let accent = if matches!(self.view, View::Sheet(_)) { GREEN } else { BLUE };
+            if home { ui.row().px(8).children(|ui| { ui.text("Rust WPS").font_bold().text_color(WHITE); }); }
+            else if ui.button("首页").small().icon(IconName::ArrowLeft).variant(cpui::ButtonVariant::Ghost).clicked() { act = self.go_home(); }
             let tabs: Vec<(Arc<Store>, String, bool, bool)> = self.tabs.iter().map(|t| match &t.parked {
                 None => (t.store.clone(), t.name.clone(), true, dirty),
                 Some((v, ..)) => (t.store.clone(), t.name.clone(), false, match v { View::Word(p) => p.dirty(), View::Sheet(s) => s.doc.book().dirty(), View::Home => false }),
             }).collect();
             // 放不下时只显示当前标签附近的几个，其余收进“更多”
-            let fit = (((ui.window_size().0 - bar.left - bar.right - 360.0) / 120.0) as usize).max(1);
+            let fit = (((ui.window_size().0 - bar.left - bar.right - 300.0) / 130.0) as usize).max(1);
             let now = tabs.iter().position(|t| t.2).unwrap_or(0);
             let from = (now + 1).saturating_sub(fit).min(tabs.len().saturating_sub(fit));
             ui.row().min_w(0).gap(2).items_center().children(|ui| for (store, name, on, dirty) in tabs.iter().skip(from).take(fit) { ui.key((name, store.dir.as_path()), |ui| {
                 let mut shut = false;
-                let (_, r) = ui.row().min_w(56).max_w(210).h(30).pl(10).pr(4).gap(7).items_center().rounded(6).when(*on, |r| r.bg(BG)).hover(|s| s.bg(BG)).children_with_response(|ui| {
-                    ui.icon(icon(name)).size(15).text_color(if *on { BLUE } else { MUTED });
-                    let t = ui.text(stem(name)).truncate();
-                    if *on { t.font_medium(); } else { t.muted(); }
-                    if *dirty { ui.row().size(6, 6).rounded_full().bg(BLUE).children(|_| {}); }
-                    shut = ui.with_theme(cpui::Theme { control_height_sm: 22.0, ..theme() }, |ui| ui.button("").icon(IconName::Close).icon_only().small().ghost().aria_label(format_args!("关闭 {}", stem(name))).tooltip("关闭（Ctrl+W）").clicked());
+                let (_, r) = ui.row().min_w(56).max_w(210).h(30).pl(10).pr(4).gap(7).items_center().rounded(9).bg(if *on { WHITE } else { veil }).when(!*on, |r| r.hover(|s| s.bg(WHITE.alpha(if home { 0.26 } else { 0.8 })))).children_with_response(|ui| {
+                    ui.icon(icon(name)).size(15).text_color(if *on { accent } else { ink });
+                    ui.text(stem(name)).truncate().font_medium().text_color(if *on { TEXT } else { ink });
+                    if *dirty { ui.row().size(6, 6).rounded_full().bg(if home { Color::hex(0xffc53d) } else { accent }).children(|_| {}); }
+                    shut = ui.with_theme(cpui::Theme { control_height_sm: 22.0, foreground: if *on { TEXT } else { ink }, secondary: if home { WHITE.alpha(0.2) } else { BG }, muted: if home { WHITE.alpha(0.2) } else { BG }, ..theme() }, |ui| ui.button("").icon(IconName::Close).icon_only().small().ghost().aria_label(format_args!("关闭 {}", stem(name))).tooltip("关闭（Ctrl+W）").clicked());
                 });
                 if shut { act = self.close_tab(store.clone(), name.clone(), false); }
                 else if r.clicked() && !on { act = self.show(store.clone(), name.clone()); }
@@ -399,11 +427,12 @@ impl Wps {
                 });
             }); });
             if tabs.len() > fit {
-                let more = word(ui, &format!("共 {} 个", tabs.len()), "所有打开的文件", false).response();
+                let more = ui.button(format_args!("共 {} 个", tabs.len())).small().variant(if home { cpui::ButtonVariant::Secondary } else { cpui::ButtonVariant::Ghost }).tooltip("所有打开的文件").response();
                 ui.dropdown_menu(&more).children(|ui| for (store, name, on, dirty) in &tabs { ui.key((name, store.dir.as_path()), |ui| {
                     if ui.menu_item(format_args!("{}{}{}", if *on { "✓ " } else { "　" }, stem(name), if *dirty { "（未保存）" } else { "" })).clicked() && !on { act = self.show(store.clone(), name.clone()); }
                 }); });
             }
+            if home { return; }
             let new = tool(ui, IconName::Plus, "新建或打开", false).response();
             ui.dropdown_menu(&new).children(|ui| {
                 if ui.menu_item("新建文档").clicked() { act = self.new_file("word"); }
@@ -412,71 +441,66 @@ impl Wps {
                 if ui.menu_item("打开文件…").clicked() { Self::pick_file(ui); }
             });
             ui.spacer();
-            if home { return; }
-            if ui.button(if dirty { "保存" } else { "已保存" }).small().icon(if dirty { IconName::Save } else { IconName::Check }).ghost().disabled(!dirty).aria_label("保存").tooltip("Ctrl+S").clicked() { act = self.save(); }
-            if ui.button("AI").small().icon(IconName::Sparkle).variant(if self.panel { cpui::ButtonVariant::Secondary } else { cpui::ButtonVariant::Outline }).tooltip("让 AI 来改（Ctrl+K）").clicked() { self.panel = !self.panel; }
+            if ui.button(if dirty { "保存" } else { "已保存" }).small().icon(if dirty { IconName::Save } else { IconName::Check }).variant(if dirty { cpui::ButtonVariant::Primary } else { cpui::ButtonVariant::Ghost }).disabled(!dirty).aria_label("保存").tooltip("Ctrl+S").clicked() { act = self.save(); }
         });
-        ui.separator();
         act
     }
     fn panel(&mut self, ui: &mut Ui<'_>) {
-        let word = matches!(self.view, View::Word(_));
-        ui.row().w(1).h_fill().bg(LINE).children(|_| {});
-        ui.column().w(312).h_fill().bg(WHITE).children(|ui| {
-            ui.row().w_fill().h(44).px(16).gap(8).items_center().children(|ui| {
-                ui.icon(IconName::Sparkle).size(16).text_color(MUTED);
-                ui.text("让 AI 来改").font_medium();
+        card(ui.column().w(292).h_fill(), 14).children(|ui| {
+            ui.row().w_fill().h(46).pl(16).pr(8).gap(2).items_center().children(|ui| {
+                ui.text("AI 改了什么").font_semibold();
                 ui.spacer();
-                if !self.chat.is_empty() && self.running.is_none() && tool(ui, IconName::RotateCcw, "清空对话", false).clicked() {
+                if self.running.is_none() && tool(ui, IconName::RotateCcw, "清空对话", false).clicked() {
                     self.chat.clear();
                     match &self.view { View::Word(p) => if let Ok(mut c) = p.doc.chat.try_lock() { c.clear(); }, View::Sheet(s) => if let Ok(mut c) = s.doc.chat.try_lock() { c.clear(); }, View::Home => {} }
                 }
+                if tool(ui, IconName::Close, "收起对话", false).clicked() { self.panel = false; }
             });
             ui.scroll().fill().px(16).gap(10).stick_to_end().children(|ui| {
-                if self.chat.is_empty() {
-                    ui.text(if word { "说清楚想要什么样子，AI 直接改这篇文档。改完可以撤销。" } else { "说清楚想要什么样子，AI 直接改这张表。改完可以撤销。" }).muted().w_fill();
-                    let list: &[&str] = if word { &["按公文格式排版：标题居中，正文仿宋三号，首行缩进", "检查错别字和病句，直接改好", "把选中的内容改得正式一些", "给全文补上合适的标题层级"] } else { &["表头加粗加底色，数字用千分位，列宽适应内容", "加一行合计和平均值", "把低于平均值的数字标红", "检查有没有重复或明显不对的数据"] };
-                    for s in list {
-                        ui.key(s, |ui| {
-                            let (_, r) = ui.row().w_fill().px(12).py(9).rounded(6).border(1, LINE).hover(|s| s.border(1, LINE_2).bg(BG)).children_with_response(|ui| { ui.text(s).w_fill(); });
-                            if r.hovered() { ui.set_cursor(CursorIcon::Pointer); }
-                            if r.clicked() { self.prompt = s.to_string(); self.focus_ai = true; }
-                        });
-                    }
-                }
                 for (i, (who, t)) in self.chat.iter().enumerate() {
                     ui.key(i, |ui| match who {
-                        Who::Me => { ui.row().w_fill().justify_end().children(|ui| { ui.row().max_w(250).px(12).py(8).rounded(6).bg(BG).children(|ui| { ui.text(t).selectable(); }); }); }
+                        Who::Me => { ui.row().w_fill().justify_end().children(|ui| { ui.row().max_w(230).px(12).py(8).rounded(12).bg(BG).children(|ui| { ui.text(t).selectable(); }); }); }
                         Who::Step => { ui.row().w_fill().gap(8).items_start().children(|ui| { ui.icon(IconName::Check).size(14).mt(3).text_color(MUTED); ui.text(t).text_sm().muted().w_fill(); }); }
                         Who::Ai => { ui.text(t).selectable().w_fill(); }
-                        Who::Error => { ui.row().w_fill().px(12).py(8).rounded(6).bg(Color::hex(0xfef2f2)).children(|ui| { ui.text(t).selectable().text_color(Color::hex(0xb91c1c)).w_fill(); }); }
+                        Who::Error => { ui.row().w_fill().px(12).py(8).rounded(10).bg(Color::hex(0xfef2f2)).children(|ui| { ui.text(t).selectable().text_color(Color::hex(0xb91c1c)).w_fill(); }); }
                     });
                 }
                 if self.running.is_some() { ui.row().gap(8).items_center().children(|ui| { ui.spinner(); ui.text("正在改…").text_sm().muted(); }); }
             });
-            ui.column().w_fill().p(12).gap(6).children(|ui| {
-                let scope = match &self.view {
-                    View::Sheet(s) => format!("{} · 选中 {}", s.name(), rect_name(s.sel)),
-                    View::Word(p) if p.ed.empty() => "全文".into(),
-                    View::Word(p) => format!("选中 {} 个字", p.ed.text().chars().count()),
-                    View::Home => String::new(),
-                };
-                ui.text(scope).text_sm().muted().truncate();
-                let t = ui.textarea(&mut self.prompt).multiline(3).max_rows(8).w_fill().placeholder("想改成什么样？").aria_label("告诉 AI").response();
-                if std::mem::take(&mut self.focus_ai) { ui.focus(&t); }
-                let go = t.focused() && ui.shortcut_pressed(Shortcut::command(cpui::Key::Enter));
-                ui.row().w_fill().items_center().children(|ui| {
-                    ui.text("Ctrl+Enter 发送").text_sm().muted();
-                    ui.spacer();
-                    if self.running.is_some() {
-                        if ui.button("停止").small().outline().icon(IconName::Stop).clicked() { self.stop(); }
-                    } else {
-                        let empty = self.prompt.trim().is_empty();
-                        let clicked = ui.button("发送").small().primary().icon(IconName::Send).disabled(empty).clicked();
-                        if clicked || go { self.send(ui); }
-                    }
+            ui.row().h(12).children(|_| {});
+        });
+    }
+    /// 桌子下沿：左边是页数或统计，中间跟 AI 说话，右边缩放
+    fn bottom(&mut self, ui: &mut Ui<'_>) {
+        let (note, scope) = match &self.view {
+            View::Sheet(s) => (s.stats().to_string(), format!("选中 {}", rect_name(s.sel))),
+            View::Word(p) if p.ed.empty() => (p.status(), "全文".into()),
+            View::Word(p) => (p.status(), format!("选中 {} 个字", p.ed.text().chars().count())),
+            View::Home => Default::default(),
+        };
+        let word = matches!(self.view, View::Word(_));
+        let side = if ui.window_size().0 < 1000.0 { 150 } else { 210 };
+        ui.row().w_fill().px(12).pb(12).pt(10).gap(12).items_center().children(|ui| {
+            ui.row().w(side).pl(6).children(|ui| { ui.text(note).text_sm().text_color(TEXT.alpha(0.72)).tabular_nums(true).truncate(); });
+            ui.row().w_fill().min_w(0).justify_center().children(|ui| card(ui.row().w_fill().max_w(640).h(48).pl(8).pr(8).gap(6).items_center(), 24).children(|ui| {
+                let more = ui.button("").icon(IconName::Sparkle).icon_only().small().ghost().aria_label("常用说法").tooltip("常用说法").response();
+                ui.dropdown_menu(&more).children(|ui| {
+                    let list: &[&str] = if word { &["按公文格式排版：标题居中，正文仿宋三号，首行缩进", "检查错别字和病句，直接改好", "把选中的内容改得正式一些", "给全文补上合适的标题层级"] } else { &["表头加粗加底色，数字用千分位，列宽适应内容", "加一行合计和平均值", "把低于平均值的数字标红", "检查有没有重复或明显不对的数据"] };
+                    for s in list { if ui.menu_item(s).clicked() { self.prompt = s.to_string(); self.focus_ai = true; } }
+                    if !self.panel && !self.chat.is_empty() { ui.menu_separator(); if ui.menu_item("看看之前的对话").clicked() { self.panel = true; } }
                 });
-            });
+                let t = ui.text_input(&mut self.prompt).unframed().w_fill().placeholder("告诉 AI 想改成什么样").aria_label("告诉 AI").response();
+                if std::mem::take(&mut self.focus_ai) { ui.focus(&t); }
+                ui.text(scope).text_sm().muted();
+                if self.running.is_some() {
+                    if ui.button("停止").small().outline().icon(IconName::Stop).clicked() { self.stop(); }
+                } else {
+                    let empty = self.prompt.trim().is_empty();
+                    let clicked = ui.button("").icon(IconName::ArrowUp).icon_only().small().primary().aria_label("发送").tooltip("发送（回车）").disabled(empty).clicked();
+                    if clicked || t.submitted() && !empty { self.send(ui); }
+                }
+            }));
+            ui.row().w(side).gap(1).justify_end().items_center().children(|ui| if let View::Word(p) = &mut self.view { p.zoomer(ui); } else { ui.text("Ctrl+K 找 AI").text_sm().text_color(TEXT.alpha(0.6)); });
         });
     }
     fn editor(&mut self, ui: &mut Ui<'_>) -> Result<(), String> {
@@ -487,26 +511,23 @@ impl Wps {
                 if ui.button("知道了").small().ghost().clicked() { self.warned = None; }
             });
         }
-        ui.row().w_fill().px(8).py(5).gap(2).items_center().flex_wrap().bg(WHITE).children(|ui| match &mut self.view {
+        ui.row().w_fill().px(12).pb(12).children(|ui| card(ui.row().w_fill().px(8).py(6).gap(2).items_center().flex_wrap(), 14).children(|ui| match &mut self.view {
             View::Sheet(s) => s.toolbar(ui),
             View::Word(p) => p.toolbar(ui),
             View::Home => {}
-        });
-        ui.separator();
-        ui.row().fill().children(|ui| {
-            ui.column().fill().min_w(0).children(|ui| match &mut self.view {
-                View::Sheet(s) => s.ui(ui),
-                View::Word(p) => {
-                    p.ui(ui);
-                    ui.separator();
-                    p.status(ui);
-                }
+        }));
+        let side = self.panel && (!self.chat.is_empty() || self.running.is_some());
+        ui.row().fill().min_h(0).pr(if side { 12 } else { 0 }).gap(12).children(|ui| {
+            match &mut self.view {
+                View::Sheet(s) => { ui.row().fill().min_w(0).pl(12).pr(if side { 0 } else { 12 }).children(|ui| { card(ui.column().fill().min_w(0).p(6), 14).children(|ui| s.ui(ui)); }); }
+                View::Word(p) => { ui.column().fill().min_w(0).children(|ui| p.ui(ui)); }
                 View::Home => {}
-            });
-            if self.panel { self.panel(ui); }
+            }
+            if side { self.panel(ui); }
         });
+        self.bottom(ui);
         let ask = match &mut self.view { View::Sheet(s) => std::mem::take(&mut s.want_ai), View::Word(p) => std::mem::take(&mut p.want_ai), View::Home => false };
-        if ask || ui.shortcut_pressed(Shortcut::command('k')) { (self.panel, self.focus_ai) = (true, true); ui.request_repaint(); }
+        if ask || ui.shortcut_pressed(Shortcut::command('k')) { self.focus_ai = true; ui.request_repaint(); }
         let err = match &mut self.view { View::Sheet(s) => s.err.take(), View::Word(p) => p.err.take(), View::Home => None };
         if let View::Word(p) = &mut self.view && std::mem::take(&mut p.want_template) {
             ui.show_file_dialog("template", FileDialog::open_file().title("选择模板").filter("Word 文档", &["docx", "dotx"]));
@@ -640,7 +661,11 @@ impl App for Wps {
         }
         if ui.shortcut_pressed(Shortcut::command('o')) { Self::pick_file(ui); }
         if ui.shortcut_pressed(Shortcut::command('w')) && let Some(o) = &self.open { let (s, n) = (o.store.clone(), o.name.clone()); res.push(self.close_tab(s, n, false)); }
-        ui.column().fill().bg(WHITE).children(|ui| { res.push(self.title_bar(ui)); res.push(if matches!(self.view, View::Home) { self.home(ui) } else { self.editor(ui) }); });
+        let (desk, accent) = match &self.view { View::Home => (DESK_HOME, BLUE), View::Word(_) => (DESK_WORD, BLUE), View::Sheet(_) => (DESK_SHEET, GREEN) };
+        // 换强调色时留着原来的动画设置
+        let now = ui.theme().clone();
+        if now.accent != accent { ui.set_theme(cpui::Theme { motion: now.motion, motion_effects: now.motion_effects, ..tinted(accent) }); }
+        ui.column().fill().bg(desk).children(|ui| { res.push(self.title_bar(ui)); res.push(if matches!(self.view, View::Home) { self.home(ui) } else { self.editor(ui) }); });
         res.push(self.dialogs(ui));
         for e in res.into_iter().filter_map(Result::err) { ui.toast(e).danger(); }
         ui.set_title(match &self.open { Some(o) => format!("{} - Rust WPS", stem(&o.name)), None => "Rust WPS".into() });
@@ -657,9 +682,42 @@ impl App for Wps {
     }
 }
 
+/// 首页的三张纸样：一张信纸、一张方格纸、一份正在换格式的稿子
+fn sample(p: &mut Painter<'_>, k: i32) {
+    let up = if p.response().hovered() { 0.0 } else { 4.0 };
+    let paper = |p: &mut Painter<'_>, x: f32, y: f32, w: f32, h: f32, c: Color| {
+        for (d, a) in [(5.0, 0.07), (3.0, 0.09), (1.0, 0.12)] { p.rounded(Rect::new(x - d, y - d + 3.0, w + d * 2.0, h + d * 2.0), 4.0 + d, Color::hex(0x0a1748).alpha(a)); }
+        p.rounded(Rect::new(x, y, w, h), 4.0, c);
+    };
+    let bar = |p: &mut Painter<'_>, x: f32, y: f32, w: f32, h: f32, c: Color| p.rounded(Rect::new(x, y, w, h), 1.5, c);
+    match k {
+        0 => {
+            paper(p, 6.0, up + 4.0, 92.0, 122.0, WHITE);
+            bar(p, 20.0, up + 24.0, 2.0, 18.0, BLUE);
+            for i in 0..5 { p.rect(Rect::new(20.0, up + 56.0 + i as f32 * 13.0, 64.0, 1.0), Color::hex(0xd5def6)); }
+        }
+        1 => {
+            paper(p, 6.0, up + 4.0, 92.0, 122.0, WHITE);
+            p.rounded(Rect::new(6.0, up + 4.0, 92.0, 17.0), cpui::Corners { top_left: 4.0, top_right: 4.0, bottom_left: 0.0, bottom_right: 0.0 }, Color::hex(0xbfe5d0));
+            for i in 1..7 { p.rect(Rect::new(6.0, up + 4.0 + i as f32 * 17.0, 92.0, 1.0), Color::hex(0xd3e9dd)); }
+            for i in 1..3 { p.rect(Rect::new(6.0 + i as f32 * 30.6, up + 4.0, 1.0, 122.0), Color::hex(0xd3e9dd)); }
+            let (x, y) = (36.6, up + 38.0);
+            for r in [Rect::new(x, y, 32.0, 2.0), Rect::new(x, y + 17.0, 32.0, 2.0), Rect::new(x, y, 2.0, 18.0), Rect::new(x + 30.6, y, 2.0, 19.0)] { p.rect(r, GREEN); }
+        }
+        _ => {
+            paper(p, 2.0, up + 14.0, 76.0, 102.0, Color::hex(0xdfe6fa));
+            for (i, w) in [40.0, 52.0, 34.0, 50.0].into_iter().enumerate() { bar(p, 10.0, up + 28.0 + i as f32 * 12.0, w, 3.0, Color::hex(0xb3c1ea)); }
+            paper(p, 24.0, up + 4.0, 78.0, 106.0, WHITE);
+            bar(p, 44.0, up + 18.0, 38.0, 5.0, TEXT);
+            for (i, (x, w)) in [(42.0, 50.0), (34.0, 58.0), (34.0, 40.0), (42.0, 50.0), (34.0, 58.0), (34.0, 30.0)].into_iter().enumerate() { bar(p, x, up + 34.0 + i as f32 * 11.0, w, 3.0, Color::hex(0xc4cde6)); }
+            p.rounded(Rect::new(74.0, up + 90.0, 29.0, 29.0), 14.5, Color::hex(0xffc53d));
+            p.icon(IconName::Brush, Rect::new(80.0, up + 96.0, 17.0, 17.0), TEXT);
+        }
+    }
+}
+
 fn icon(name: &str) -> IconName { if is_word(name) { IconName::FileText } else { IconName::Table } }
 fn stem(n: &str) -> &str { n.rsplit_once('.').map_or(n, |s| s.0) }
-fn size(n: u64) -> String { if n < 1024 * 1024 { format!("{} KB", n.div_ceil(1024)) } else { format!("{:.1} MB", n as f64 / 1048576.0) } }
 fn ago(ms: u64) -> String {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     match now.saturating_sub(ms / 1000) / 60 {

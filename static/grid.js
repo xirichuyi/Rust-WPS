@@ -330,13 +330,13 @@ export class Grid {
     const g = this.g, b = this.rect(this.sel);
     const m = this.merge(this.active.r, this.active.c);
     const a = this.rect(m || { r1: this.active.r, c1: this.active.c, r2: this.active.r, c2: this.active.c });
-    g.fillStyle = '#2563eb14';
+    g.fillStyle = '#0b7a4b14';
     g.beginPath(); g.rect(b.x, b.y, b.w, b.h); g.rect(a.x, a.y, a.w, a.h); g.fill('evenodd');
-    g.strokeStyle = '#2563eb'; g.lineWidth = 2;
+    g.strokeStyle = '#0b7a4b'; g.lineWidth = 2;
     g.strokeRect(b.x, b.y, b.w - 1, b.h - 1);
-    g.fillStyle = '#2563eb'; g.fillRect(b.x + b.w - 5, b.y + b.h - 5, 7, 7);
+    g.fillStyle = '#0b7a4b'; g.fillRect(b.x + b.w - 5, b.y + b.h - 5, 7, 7);
     g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(b.x + b.w - 5.5, b.y + b.h - 5.5, 7, 7);
-    for (const [area, color] of [[this.fillTo, '#2563eb'], [this.marks, '#6d6d76'], [this.point, '#2563eb']]) {
+    for (const [area, color] of [[this.fillTo, '#0b7a4b'], [this.marks, '#6d6d76'], [this.point, '#0b7a4b']]) {
       if (!area) continue;
       const f = this.rect(area);
       g.strokeStyle = color; g.setLineDash([4, 3]); g.lineWidth = 1.5;
@@ -356,8 +356,8 @@ export class Grid {
         for (let c = p.c1; c <= p.c2; c++) {
           const x = this.x(c), w = this.cols.size(c), on = c >= s.c1 && c <= s.c2;
           if (!w) continue;
-          if (on) { g.fillStyle = '#e0e8fb'; g.fillRect(x, 0, w, HEAD_H); }
-          g.fillStyle = on ? '#1d4ed8' : '#6d6d76'; g.fillText(colName(c), x + w / 2, HEAD_H / 2 + 1);
+          if (on) { g.fillStyle = '#d9ecdf'; g.fillRect(x, 0, w, HEAD_H); }
+          g.fillStyle = on ? '#0b7a4b' : '#6d6d76'; g.fillText(colName(c), x + w / 2, HEAD_H / 2 + 1);
           g.fillStyle = '#e4e4e7'; g.fillRect(x + w - 1, 0, 1, HEAD_H);
         }
         g.restore();
@@ -368,8 +368,8 @@ export class Grid {
         for (let r = p.r1; r <= p.r2; r++) {
           const y = this.y(r), h = this.rows.size(r), on = r >= s.r1 && r <= s.r2;
           if (!h) continue;
-          if (on) { g.fillStyle = '#e0e8fb'; g.fillRect(0, y, HEAD_W, h); }
-          g.fillStyle = on ? '#1d4ed8' : '#6d6d76'; g.fillText(r, HEAD_W / 2, y + h / 2 + 1);
+          if (on) { g.fillStyle = '#d9ecdf'; g.fillRect(0, y, HEAD_W, h); }
+          g.fillStyle = on ? '#0b7a4b' : '#6d6d76'; g.fillText(r, HEAD_W / 2, y + h / 2 + 1);
           g.fillStyle = '#e4e4e7'; g.fillRect(0, y + h - 1, HEAD_W, 1);
         }
         g.restore();

@@ -66,7 +66,7 @@ impl Style {
             lines: [line("bt"), line("br"), line("bb"), line("bl")],
             bar: v["bar"].as_object().map(|b| {
                 let (x, axis) = (b["v"].as_f64().unwrap_or(0.0) as f32, b["axis"].as_f64().unwrap_or(0.0) as f32);
-                (x.min(axis), x.max(axis), hex(if x < axis { &b["neg"] } else { &b["pos"] }).unwrap_or(BLUE), b["show"].as_bool() != Some(false))
+                (x.min(axis), x.max(axis), hex(if x < axis { &b["neg"] } else { &b["pos"] }).unwrap_or(GREEN), b["show"].as_bool() != Some(false))
             }),
             icon: v["icon"].as_object().map(|i| (i["t"].as_str().unwrap_or("").into(), hex(&i["c"]).unwrap_or(TEXT), i["show"].as_bool() != Some(false))),
         }
@@ -128,6 +128,8 @@ pub struct Sheet {
     pub want_ai: bool,
     rev: u64,
     focused: bool,
+    /// 网格线的粗细。缩略图要加粗，不然缩小后会断
+    hair: f32,
 }
 
 fn one(r: i32, c: i32) -> Cells { Cells { r1: r, c1: c, r2: r, c2: c } }
@@ -142,10 +144,19 @@ impl Sheet {
             merges: vec![], frozen: (0, 0), lines: true, used: (1, 1), cells: HashMap::new(), loaded: None,
             sel: one(1, 1), active: (1, 1), head: (1, 1), scroll: (0.0, 0.0), size: (800.0, 500.0), origin: (0.0, 0.0), views: HashMap::new(),
             edit: None, preedit: String::new(), formula: String::new(), cell_ref: "A1".into(), drag: None, fill_to: None, clip: None,
-            stats: (None, String::new()), grab_focus: true, rename: None, err: None, want_ai: false, rev: 0, focused: true,
+            stats: (None, String::new()), grab_focus: true, rename: None, err: None, want_ai: false, rev: 0, focused: true, hair: 1.0,
         }
     }
     pub fn name(&self) -> String { self.names.get(self.sheet as usize).map(|n| n.0.clone()).unwrap_or_default() }
+
+    /// 首页缩略图：从 A1 画起，不带行列标和选区
+    pub fn pose(&mut self, w: f32, h: f32) -> Result<(), String> {
+        self.hair = 2.6;
+        (self.size, self.sel, self.focused) = ((w + HEAD_W + 40.0, h + HEAD_H + 40.0), one(MAX_ROW, MAX_COL), false);
+        (self.active, self.head) = ((MAX_ROW, MAX_COL), (MAX_ROW, MAX_COL));
+        self.refresh()
+    }
+    pub fn mini(&self, f: &mut Frame<'_>) { self.paint(f, Rect::new(-HEAD_W, -HEAD_H, self.size.0, self.size.1)); }
 
     // ======== 数据 ========
     fn refresh(&mut self) -> Result<(), String> {
@@ -738,7 +749,7 @@ impl Sheet {
                     let mut tab = None;
                     ui.column().items_center().children(|ui| {
                         tab = Some(ui.button(name).ghost().small().response());
-                        if on || color.is_some() { ui.row().w_fill().h(2).rounded(1).bg(if on { BLUE } else { color.unwrap_or(LINE) }).children(|_| {}); }
+                        if on || color.is_some() { ui.row().w_fill().h(2).rounded(1).bg(if on { GREEN } else { color.unwrap_or(LINE) }).children(|_| {}); }
                     });
                     let Some(tab) = tab else { return };
                     if tab.double_clicked() { self.rename = Some((i, name.clone())); }
@@ -753,10 +764,10 @@ impl Sheet {
                 });
             }
             if tool(ui, IconName::Plus, "新建工作表", false).clicked() && self.run(json!({"op": "add_sheet"})) { self.goto(self.names.len() as u32 - 1); }
-            ui.spacer();
-            ui.text(&self.stats.1).text_sm().muted().tabular_nums(true);
         });
     }
+    /// 底部左边的求和、平均
+    pub fn stats(&self) -> &str { &self.stats.1 }
     fn count(&mut self) {
         let v = self.version.map_or(0, |v| v.0);
         if self.stats.0 == Some((self.sel, v)) { return; }
@@ -835,8 +846,8 @@ impl Sheet {
         let part = Cells { r1: *rs.start(), c1: *cs.start(), r2: *rs.end(), c2: *cs.end() };
         let merges: Vec<Cells> = self.merges.iter().copied().filter(|m| m.intersects(part)).collect();
         if self.lines {
-            for c in cs.clone() { let x = self.x_of(c) + self.cols.size(c); f.rect(at(Rect::new(x - 1.0, 0.0, 1.0, area.h)), GRID); }
-            for r in rs.clone() { let y = self.y_of(r) + self.rows.size(r); f.rect(at(Rect::new(0.0, y - 1.0, area.w, 1.0)), GRID); }
+            for c in cs.clone() { let x = self.x_of(c) + self.cols.size(c); f.rect(at(Rect::new(x - 1.0, 0.0, self.hair, area.h)), GRID); }
+            for r in rs.clone() { let y = self.y_of(r) + self.rows.size(r); f.rect(at(Rect::new(0.0, y - 1.0, area.w, self.hair)), GRID); }
         }
         let mut list: Vec<(&Cell, (i32, i32), Rect, bool)> = vec![];
         for r in rs.clone() {
@@ -925,23 +936,23 @@ impl Sheet {
         let a = at(self.box_of(self.active));
         if self.sel.r1 != self.sel.r2 || self.sel.c1 != self.sel.c2 {
             // 活动单元格不盖颜色
-            let c = BLUE.alpha(0.09);
+            let c = GREEN.alpha(0.09);
             let (r, d) = (b.x + b.w - 1.0, b.y + b.h - 1.0);
             f.rect(Rect::new(b.x, b.y, b.w - 1.0, a.y - b.y), c);
             f.rect(Rect::new(b.x, a.y + a.h - 1.0, b.w - 1.0, d - a.y - a.h + 1.0), c);
             f.rect(Rect::new(b.x, a.y, a.x - b.x, a.h - 1.0), c);
             f.rect(Rect::new(a.x + a.w - 1.0, a.y, r - a.x - a.w + 1.0, a.h - 1.0), c);
         }
-        if let Some(c) = self.clip.as_ref().filter(|c| c.sheet == self.name()) { ring(f, at(self.box_span(c.area)), 1.0, BLUE); }
-        if let Some(t) = self.fill_to { ring(f, at(self.box_span(t)), 1.0, BLUE); }
+        if let Some(c) = self.clip.as_ref().filter(|c| c.sheet == self.name()) { ring(f, at(self.box_span(c.area)), 1.0, GREEN); }
+        if let Some(t) = self.fill_to { ring(f, at(self.box_span(t)), 1.0, GREEN); }
         if self.edit.is_none() {
-            ring(f, b, 2.0, if self.focused { BLUE } else { Color::hex(0xc4c4cc) });
+            ring(f, b, 2.0, if self.focused { GREEN } else { Color::hex(0xc4c4cc) });
             if self.sel.r2 < MAX_ROW && self.sel.c2 < MAX_COL {
                 f.rect(Rect::new(b.x + b.w - 5.0, b.y + b.h - 5.0, 8.0, 8.0), WHITE);
-                f.rect(Rect::new(b.x + b.w - 4.0, b.y + b.h - 4.0, 6.0, 6.0), BLUE);
+                f.rect(Rect::new(b.x + b.w - 4.0, b.y + b.h - 4.0, 6.0, 6.0), GREEN);
             }
         }
-        if let Some(Edit { point: Some((_, from)), .. }) = &self.edit { ring(f, at(self.box_of(*from)), 1.0, BLUE); }
+        if let Some(Edit { point: Some((_, from)), .. }) = &self.edit { ring(f, at(self.box_of(*from)), 1.0, GREEN); }
     }
     fn heads(&self, f: &mut Frame<'_>, area: Rect, rows: &[(std::ops::RangeInclusive<i32>, f32, f32); 2], cols: &[(std::ops::RangeInclusive<i32>, f32, f32); 2]) {
         let font = Font::ui(12.0);
@@ -955,11 +966,11 @@ impl Sheet {
                 let (x, w) = (self.x_of(c), self.cols.size(c));
                 if w == 0.0 { continue; }
                 let on = (s.c1..=s.c2).contains(&c);
-                if on { f.rect_clipped(at(x, 0.0, w - 1.0, HEAD_H), 0.0, BLUE.alpha(0.12), clip); }
+                if on { f.rect_clipped(at(x, 0.0, w - 1.0, HEAD_H), 0.0, GREEN.alpha(0.12), clip); }
                 f.rect_clipped(at(x + w - 1.0, 5.0, 1.0, HEAD_H - 10.0), 0.0, LINE, clip);
                 let t = col_name(c);
                 let tw = f.measure(font, &t);
-                f.text(font, (area.x + x + (w - tw) / 2.0, area.y + 16.5), &t, if on { BLUE } else { MUTED }, clip);
+                f.text(font, (area.x + x + (w - tw) / 2.0, area.y + 16.5), &t, if on { GREEN } else { MUTED }, clip);
             }
         }
         for (rs, y1, y2) in rows {
@@ -968,10 +979,10 @@ impl Sheet {
                 let (y, h) = (self.y_of(r), self.rows.size(r));
                 if h == 0.0 { continue; }
                 let on = (s.r1..=s.r2).contains(&r);
-                if on { f.rect_clipped(at(0.0, y, HEAD_W, h - 1.0), 0.0, BLUE.alpha(0.12), clip); }
+                if on { f.rect_clipped(at(0.0, y, HEAD_W, h - 1.0), 0.0, GREEN.alpha(0.12), clip); }
                 let t = r.to_string();
                 let tw = f.measure(font, &t);
-                f.text(font, (area.x + (HEAD_W - tw) / 2.0, area.y + y + h / 2.0 + 4.0), &t, if on { BLUE } else { MUTED }, clip);
+                f.text(font, (area.x + (HEAD_W - tw) / 2.0, area.y + y + h / 2.0 + 4.0), &t, if on { GREEN } else { MUTED }, clip);
             }
         }
         f.rect(at(0.0, 0.0, HEAD_W, HEAD_H), BG);
@@ -999,7 +1010,7 @@ impl Sheet {
         let lh = st.px * 1.3;
         let r = Rect::new(area.x + b.x - 1.0, area.y + b.y - 1.0, wide.max(b.w + 1.0), (lh * lines.len() as f32 + 4.0).max(b.h + 1.0));
         f.shadow(r, 2.0, 12.0, 3.0, TEXT.alpha(0.22), None);
-        f.rect(Rect::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), BLUE);
+        f.rect(Rect::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), GREEN);
         f.rect(Rect::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0), WHITE);
         let top = if lines.len() == 1 { r.y + (r.h - lh) / 2.0 } else { r.y + 2.0 };
         let mut from = 0;
@@ -1008,7 +1019,7 @@ impl Sheet {
             let sel = e.t.range();
             if self.preedit.is_empty() && !sel.is_empty() {
                 let (a, z) = (sel.start.clamp(from, from + l.len()) - from, sel.end.clamp(from, from + l.len()) - from);
-                if a < z { let (xa, xz) = (f.measure(font, &l[..a]), f.measure(font, &l[..z])); f.rect(Rect::new(x + xa, y, xz - xa, lh), BLUE.alpha(0.2)); }
+                if a < z { let (xa, xz) = (f.measure(font, &l[..a]), f.measure(font, &l[..z])); f.rect(Rect::new(x + xa, y, xz - xa, lh), GREEN.alpha(0.2)); }
             }
             f.text(font, (x, y + lh * 0.5 + st.px * 0.36), l, st.fc.unwrap_or(TEXT), f.bounds());
             if (from..=from + l.len()).contains(&caret) {
@@ -1016,7 +1027,7 @@ impl Sheet {
                 f.rect(Rect::new(cx, y + 1.0, 1.5, lh - 2.0), TEXT);
                 if !self.preedit.is_empty() {
                     let a = f.measure(font, &l[..(caret - from).saturating_sub(self.preedit.len())]);
-                    f.rect(Rect::new(x + a, y + lh - 2.0, cx - x - a, 1.0), BLUE);
+                    f.rect(Rect::new(x + a, y + lh - 2.0, cx - x - a, 1.0), GREEN);
                 }
             }
             from += l.len() + 1;

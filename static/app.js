@@ -1,12 +1,13 @@
 import { Grid, MAX_ROW, MAX_COL, colName, cellName, rangeName, parseRange } from '/grid.js';
 import { $, el, tz, toast, api, guard, closePopup, popupMenu, palette, onRefocus } from '/ui.js';
 import { word } from '/word.js';
+import { thumb } from '/thumbs.js';
 
 // ======== 文件列表 ========
 const isWord = n => /\.docx$/i.test(n);
 const openDoc = name => { location.hash = '/' + encodeURIComponent(name); };
 const svg = d => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}"/></svg>`;
-const DOC = svg('M3.5 1.5h6l3 3v10h-9zM6 8h4M6 11h4'), SHEET = svg('M2.5 2.5h11v11h-11zM2.5 6h11M2.5 9.75h11M8 2.5v11'), TRASH = svg('M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5');
+const TRASH = svg('M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5');
 // 今天、昨天只写时间，今年的不写年份
 function when(t) {
   const d = new Date(t), now = new Date(), hm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -14,21 +15,18 @@ function when(t) {
   return days === 0 ? `今天 ${hm}` : days === 1 ? `昨天 ${hm}` : `${d.getFullYear() === now.getFullYear() ? '' : d.getFullYear() + '年'}${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
 }
 let files = [], kind = 'all';
-const KINDS = { all: '全部文件', word: '文档', sheet: '表格' };
 function drawFiles() {
   const q = $('#search').value.trim().toLowerCase(), of = k => files.filter(f => k === 'all' || isWord(f.name) === (k === 'word'));
-  for (const b of $('#kinds').children) { b.setAttribute('aria-current', b.dataset.kind === kind); b.lastElementChild.textContent = of(b.dataset.kind).length; }
-  $('#home h1').textContent = KINDS[kind];
+  for (const b of $('#kinds').children) { b.setAttribute('aria-current', b.dataset.kind === kind); }
   const rows = of(kind).filter(f => f.name.toLowerCase().includes(q)).map(f => {
     const word = isWord(f.name), title = f.name.replace(/\.(xlsx|docx)$/i, '');
     const del = el('button', { className: 'icon', title: '移到回收站', ariaLabel: `删除 ${title}`, innerHTML: TRASH });
     del.onclick = guard(async () => { await api('DELETE', '/api/files/' + encodeURIComponent(f.name)); toast('已移到文档目录里的“回收站”文件夹'); showHome(); });
-    const link = el('a', { href: '#/' + encodeURIComponent(f.name) }, el('i', { className: 'kind', innerHTML: word ? DOC : SHEET }), el('b', { textContent: title }),
-      el('span', { textContent: f.dirty ? '未保存' : '', className: 'dirty' }), el('time', { textContent: when(f.modified) }), el('span', { className: 'size', textContent: f.size < 1048576 ? `${Math.ceil(f.size / 1024)} KB` : `${(f.size / 1048576).toFixed(1)} MB` }));
+    const link = el('a', { href: '#/' + encodeURIComponent(f.name), title: f.name }, thumb(f, word), el('b', { textContent: title }),
+      f.dirty ? el('span', { textContent: '未保存', className: 'dirty' }) : el('time', { textContent: when(f.modified) }));
     return el('div', { className: 'file' }, link, del);
   });
-  $('#files').replaceChildren(...rows.length ? [el('div', { className: 'file-head' }, el('b', { textContent: '名称' }), el('time', { textContent: '修改时间' }), el('span', { className: 'size', textContent: '大小' })), ...rows]
-    : [el('div', { className: 'empty' }, el('b', { textContent: q ? '没有找到' : '还没有文件' }), q ? '换个词试试' : '从上面新建一个，或把 docx、xlsx、csv、txt 拖到这里')]);
+  $('#files').replaceChildren(...rows.length ? rows : [el('div', { className: 'empty' }, el('b', { textContent: q ? '没有找到' : '桌上还是空的' }), q ? '换个词试试' : '拿一张白纸开始，或把 docx、xlsx、csv、txt 拖进来')]);
 }
 const showHome = guard(async () => {
   document.title = 'Rust WPS';
@@ -49,6 +47,21 @@ const uploadAll = guard(async list => {
 });
 $('#btn-new').onclick = guard(async () => openDoc((await api('POST', '/api/files?kind=sheet')).name));
 $('#btn-new-word').onclick = guard(async () => openDoc((await api('POST', '/api/files?kind=word')).name));
+// 首页那句话：先建好文件，打开后交给 AI
+let wantAsk = '';
+const as = () => $('#start').elements.as.value;
+$('#start').onchange = () => { $('#want').placeholder = as() === 'word' ? '说说要写什么，例如：一份社团招新通知，附报名方式' : '说说要一张什么表，例如：三月班费收支表，带合计和结余'; };
+$('#start').onchange();
+$('#want').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#start').requestSubmit(); } };
+$('#start').onsubmit = guard(async e => {
+  e.preventDefault();
+  const t = $('#want').value.trim();
+  if (!t) return $('#want').focus();
+  const { name } = await api('POST', '/api/files?kind=' + as());
+  wantAsk = t; $('#want').value = '';
+  openDoc(name);
+});
+const askNow = () => { const t = wantAsk; wantAsk = ''; if (t) ask(t); };
 $('#btn-upload').onclick = () => $('#file-input').click();
 $('#file-input').onchange = e => { uploadAll([...e.target.files]); e.target.value = ''; };
 addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); document.body.classList.toggle('drop', !$('#home').hidden); } });
@@ -147,6 +160,7 @@ const route = guard(async () => {
     $('#doc-name').value = document.title;
     resetChatView();
     if (wantTemplate) { wantTemplate = false; $('[data-w=tpl]').click(); }
+    askNow();
     return;
   }
   Object.assign(S, { name, sheet: 0, meta: null, views: {} });
@@ -160,6 +174,7 @@ const route = guard(async () => {
   if (w.length) $('#notice').replaceChildren(`这个文件里的${w.join('、')}暂不支持，在这里保存后会丢失。首次保存时会把原文件备份到“原始备份”文件夹。`, ok);
   onRefocus(() => editor.focus({ preventScroll: true }));
   resetChatView();
+  askNow();
   grid.selectRange({ r1: 1, c1: 1, r2: 1, c2: 1 });
   editor.focus({ preventScroll: true });
 });
@@ -246,7 +261,7 @@ function syncSelection() {
   for (const b of document.querySelectorAll('[data-align]')) b.ariaPressed = String(st.ha === b.dataset.align);
   $('#font-size').value = st.sz ?? 12;
   const nf = $('#num-fmt'); nf.value = st.nf ?? 'general'; if (nf.selectedIndex < 0) nf.value = '';
-  $('#scope').textContent = `${sheetName()} · 选中 ${name}`;
+  $('#scope').textContent = `选中 ${name}`;
   clearTimeout(statTimer);
   const s = grid.sel;
   $('#stats').textContent = '';
@@ -527,20 +542,16 @@ function showMenu(e) {
   if (s.c2 !== MAX_COL) items.push(['列宽适应内容', () => run({ op: 'autofit_columns', columns: `${colName(s.c1)}:${colName(s.c2)}` })]);
   const range = rangeName(s);
   items.push(null, ['清除内容', () => run({ op: 'clear', range })], ['清除格式', () => run({ op: 'clear', range, what: 'formats' }, { op: 'clear_conditional_formats', range })],
-    null, ['让 AI 处理选中区域', () => { $('#ai').hidden = false; $('#btn-ai').ariaPressed = 'true'; $('#prompt').focus(); }]);
+    null, ['让 AI 处理选中区域', () => $('#prompt').focus()]);
   popupMenu(null, items, { x: e.clientX, y: e.clientY });
 }
 
 // ======== AI ========
 const chat = $('#chat');
 const IDEAS = ['美化这张表格，商务简洁一些', '统一日期和金额的格式', '在表格下方加一行合计', '把异常或重复的数据标出来', '检查公式有没有错误'];
-function resetChatView() {
-  $('#prompt').placeholder = S.word ? '说说想怎么改，例如：标题用黑体三号，正文首行缩进两字符' : '说说想怎么改，例如：把表头改成深蓝色，金额保留两位小数';
-  chat.replaceChildren(el('div', { className: 'intro', textContent: `直接说想要的效果，AI 会改当前${S.word ? '文档' : '表格'}。改得不满意可以一键撤销。` }),
-    el('div', { className: 'ideas' }, ...(S.word ? word.ideas : IDEAS).map(t => { const b = el('button', { textContent: t }); b.onclick = () => ask(t); return b; })));
-}
+function resetChatView() { chat.replaceChildren(); $('#ai').hidden = true; }
 function add(cls, text) {
-  chat.querySelector('.ideas')?.remove();
+  $('#ai').hidden = false;
   const n = el('div', { className: cls, textContent: text });
   chat.append(n); chat.scrollTop = chat.scrollHeight;
   return n;
@@ -609,8 +620,8 @@ $('#ask').onsubmit = e => {
 };
 $('#prompt').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!S.aiAbort) $('#ask').requestSubmit(); } };
 $('#chat-clear').onclick = guard(async () => { await api('DELETE', base() + '/ai'); resetChatView(); });
-$('#btn-ai').onclick = e => { const p = $('#ai'); p.hidden = !p.hidden; e.currentTarget.ariaPressed = String(!p.hidden); };
-
-addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !$('#editor').hidden) { e.preventDefault(); $('#ai').hidden = false; $('#btn-ai').ariaPressed = 'true'; $('#prompt').focus(); } });
-if (innerWidth <= 760) $('#btn-ai').click(); // 小屏幕先把地方留给正文
+$('#ai-close').onclick = () => { $('#ai').hidden = true; };
+$('#btn-ai').onclick = e => popupMenu(e.currentTarget, [...(S.word ? word.ideas : IDEAS).map(t => [t, () => { $('#prompt').value = t; $('#prompt').focus(); }]),
+  ...(chat.childElementCount && $('#ai').hidden ? [null, ['看看之前的对话', () => { $('#ai').hidden = false; }]] : [])]);
+addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $($('#editor').hidden ? '#want' : '#prompt').focus(); } });
 route();

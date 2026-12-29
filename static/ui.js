@@ -45,6 +45,8 @@ export function popupMenu(anchor, items, at) {
   }));
   const b = anchor?.getBoundingClientRect();
   openPopup('menu', at ? at.x : b.left, at ? at.y : b.bottom + 4);
+  // 下面放不下就放到按钮上面
+  if (!at && b.bottom + 4 + popup.offsetHeight > innerHeight) popup.style.top = Math.max(4, b.top - popup.offsetHeight - 8) + 'px';
 }
 export function palette(anchor, pick) {
   const rows = [

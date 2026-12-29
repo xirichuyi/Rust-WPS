@@ -10,6 +10,7 @@ mod sheet;
 #[cfg(test)]
 mod tests;
 mod textedit;
+mod thumbs;
 
 use std::path::PathBuf;
 

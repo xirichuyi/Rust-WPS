@@ -181,7 +181,7 @@ fn ai_flow() {
     t.app.new_file("sheet").unwrap(); settle(&mut t);
     for row in [["名称", "数量", "金额"], ["甲", "3", "1200"], ["乙", "9", "800"]] { for x in row { t.type_text(x); t.key(Key::Tab); } t.key(Key::Enter); for _ in 0..3 { t.key(Key::Left); } }
     settle(&mut t); assert_eq!(t.app.grid().shown(3, 3), "800");
-    t.click(cpui_test::Role::MultilineTextInput, "告诉 AI"); t.type_text("美化一下"); settle(&mut t); t.click(cpui_test::Role::Button, "发送"); wait(&mut t);
+    t.click(cpui_test::Role::TextInput, "告诉 AI"); t.type_text("美化一下"); settle(&mut t); t.click(cpui_test::Role::Button, "发送"); wait(&mut t);
     println!("{:?}", t.app.said()); shot(&mut t, "ai-sheet");
     assert!(t.app.grid().bold(1, 1)); assert_eq!(t.app.grid().shown(2, 3), "¥1,200.00");
     // 一次撤销退回整轮修改
@@ -190,10 +190,17 @@ fn ai_flow() {
     t.app.new_file("word").unwrap(); settle(&mut t);
     for x in ["报告", "第一段内容。", "第二段内容。"] { t.type_text(x); t.key(Key::Enter); }
     settle(&mut t); let before = t.app.page().ed.blocks.clone();
-    t.click(cpui_test::Role::MultilineTextInput, "告诉 AI"); t.type_text("加个小结"); settle(&mut t); t.click(cpui_test::Role::Button, "发送"); wait(&mut t);
+    t.click(cpui_test::Role::TextInput, "告诉 AI"); t.type_text("加个小结"); settle(&mut t); t.click(cpui_test::Role::Button, "发送"); wait(&mut t);
     println!("{:?}", t.app.said()); shot(&mut t, "ai-word");
     assert!(t.app.page().ed.blocks.iter().any(|b| b.plain().contains("小结：完成"))); assert!(t.app.page().ed.blocks.iter().any(|b| b.kind == "table"));
     t.app.page().ed.undo(); settle(&mut t); assert!(t.app.page().ed.blocks == before, "一次撤销应退回整轮修改");
+
+    // 首页说一句话：建好文件，直接交给 AI。放在同一个测试里，因为模拟的 AI 按顺序回答，不能同时问
+    t.app.go_home().unwrap(); settle(&mut t); let n = t.app.tab_names().len();
+    t.click(cpui_test::Role::MultilineTextInput, "想做什么"); t.type_text("写个小结"); settle(&mut t);
+    t.click(cpui_test::Role::Button, "让 AI 起稿"); t.frame(); wait(&mut t); println!("{:?}", t.app.said());
+    assert_eq!(t.app.tab_names().len(), n + 1); assert_eq!(t.app.said()[0], "写个小结"); assert!(t.app.said().len() > 1);
+    t.click(cpui_test::Role::Button, "收起对话"); settle(&mut t); shot(&mut t, "prompt");
 }
 
 /// 随机操作：不能崩溃，光标始终有效，撤销到底能回到原样，保存后能重新读出来
@@ -302,7 +309,7 @@ fn long_document_speed() {
 fn small_window() {
     let mut t = app("small", 860.0, 560.0);
     t.app.new_file("word").unwrap(); settle(&mut t); t.type_text("窄窗口"); shot(&mut t, "small-word");
-    t.click(cpui_test::Role::Button, "插入"); settle(&mut t); shot(&mut t, "menu"); t.key(Key::Escape); settle(&mut t);
+    t.click(cpui_test::Role::Button, "插入"); settle(&mut t); shot(&mut t, "menu"); t.click(cpui_test::Role::MenuItem, "分页符"); settle(&mut t); assert!(t.app.page().ed.blocks.len() > 1 || t.app.page().ed.can_undo()); t.app.page().ed.undo(); settle(&mut t);
     t.key(Key::SelectAll); t.click(cpui_test::Role::Button, "文字颜色"); settle(&mut t); shot(&mut t, "colors"); t.key(Key::Escape); settle(&mut t);
     t.shortcut(Shortcut::command('f')); settle(&mut t); shot(&mut t, "find");
     t.app.new_file("sheet").unwrap(); shot(&mut t, "small-sheet");
@@ -318,7 +325,8 @@ fn tabs_flow() {
     t.app.new_file("word").unwrap(); settle(&mut t); shot(&mut t, "empty-word"); t.type_text("第一个文件"); settle(&mut t);
     t.app.new_file("sheet").unwrap(); settle(&mut t); t.type_text("表格内容"); t.key(Key::Enter); settle(&mut t);
     shot(&mut t, "tabs");
-    t.app.go_home().unwrap(); settle(&mut t); shot(&mut t, "home-tabs");
+    if let Ok(p) = std::env::var("PAPER") { let d = t.app.dir(); let s = Store::new(d.clone()).unwrap(); s.import("毕业论文.docx", &std::fs::read(p).unwrap(), "UTC").unwrap(); }
+    t.app.go_home().unwrap(); settle(&mut t); for _ in 0..40 { std::thread::sleep(std::time::Duration::from_millis(50)); settle(&mut t); } shot(&mut t, "home-tabs");
     // 从首页再点开同一个文件，回到原来的标签，撤销还能用
     t.app.switch(0).unwrap(); settle(&mut t);
     assert_eq!(t.app.page().ed.blocks[0].plain(), "第一个文件"); assert!(t.app.page().ed.can_undo()); assert_eq!(t.app.tab_names().len(), 2);
