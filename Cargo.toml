@@ -5,6 +5,12 @@ edition = "2024"
 rust-version = "1.94.1"
 description = "Rust 写的轻量办公套件：表格和文档，用 AI 调整格式"
 
+[lib]
+name = "rust_wps"
+
+[workspace]
+members = ["desktop"]
+
 [dependencies]
 anthropic = { version = "0.5", features = ["schemars"] }
 axum = "0.8"
@@ -22,6 +28,9 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[profile.release]
+strip = true
 
 [patch.crates-io]
 ironcalc_base = { path = "vendor/ironcalc_base" }

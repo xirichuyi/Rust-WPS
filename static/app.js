@@ -5,19 +5,26 @@ import { word } from '/word.js';
 // ======== 文件列表 ========
 const isWord = n => /\.docx$/i.test(n);
 const openDoc = name => { location.hash = '/' + encodeURIComponent(name); };
+const svg = d => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}"/></svg>`;
+const DOC = svg('M5 5h6M5 8h6M5 11h3.5'), SHEET = svg('M3.5 4h9v8h-9zM3.5 6.7h9M3.5 9.3h9M7 4v8'), TRASH = svg('M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5');
+// 今天、昨天只写时间，今年的不写年份
+function when(t) {
+  const d = new Date(t), now = new Date(), hm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  return days === 0 ? `今天 ${hm}` : days === 1 ? `昨天 ${hm}` : `${d.getFullYear() === now.getFullYear() ? '' : d.getFullYear() + '年'}${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+}
 const showHome = guard(async () => {
   document.title = 'Rust WPS';
   $('#editor').hidden = true; $('#home').hidden = false;
   const { files } = await api('GET', '/api/files');
   const box = $('#files');
   box.replaceChildren(...files.map(f => {
-    const del = el('button', { className: 'quiet', textContent: '删除' });
+    const word = isWord(f.name), title = f.name.replace(/\.(xlsx|docx)$/i, '');
+    const del = el('button', { className: 'icon', title: '删除', ariaLabel: `删除 ${title}`, innerHTML: TRASH });
     del.onclick = guard(async () => { await api('DELETE', '/api/files/' + encodeURIComponent(f.name)); toast('已移到文档目录里的“回收站”文件夹'); showHome(); });
-    return el('div', { className: 'file' },
-      el('a', { href: '#/' + encodeURIComponent(f.name), textContent: f.name.replace(/\.(xlsx|docx)$/i, '') }),
-      el('span', { textContent: isWord(f.name) ? '文档' : '表格' }),
-      el('span', { textContent: f.dirty ? '未保存' : '' }),
-      el('span', { textContent: new Date(f.modified).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }) }), del);
+    const link = el('a', { href: '#/' + encodeURIComponent(f.name) }, el('i', { className: 'kind ' + (word ? 'word' : 'sheet'), innerHTML: word ? DOC : SHEET }), el('b', { textContent: title }),
+      el('span', { textContent: f.dirty ? '未保存' : '', className: 'dirty' }), el('span', { textContent: word ? '文档' : '表格' }), el('time', { textContent: when(f.modified) }));
+    return el('div', { className: 'file' }, link, del);
   }));
   if (!files.length) box.append(el('div', { className: 'empty', textContent: '还没有文件。新建一个，或把 .docx、.xlsx、.csv、.txt 文件拖到这里。' }));
 });
@@ -589,4 +596,5 @@ $('#prompt').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isCom
 $('#chat-clear').onclick = guard(async () => { await api('DELETE', base() + '/ai'); resetChatView(); });
 $('#btn-ai').onclick = e => { const p = $('#ai'); p.hidden = !p.hidden; e.currentTarget.ariaPressed = String(!p.hidden); };
 
+if (innerWidth <= 760) $('#btn-ai').click(); // 小屏幕先把地方留给正文
 route();

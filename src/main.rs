@@ -1,10 +1,3 @@
-mod ai;
-mod ops;
-mod range;
-mod store;
-mod word;
-mod workbook;
-
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -21,11 +14,12 @@ use serde_json::{Value, json};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
 
-use ops::Op;
-use range::{Rect, parse_range};
-use store::{Doc, Store, is_word};
-use word::Word;
-use workbook::Book;
+use rust_wps::{ai, word};
+use rust_wps::ops::Op;
+use rust_wps::range::{Rect, parse_range};
+use rust_wps::store::{Doc, Store, is_word};
+use rust_wps::word::Word;
+use rust_wps::workbook::Book;
 
 struct App {
     store: Store,

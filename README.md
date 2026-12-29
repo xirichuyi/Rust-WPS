@@ -2,14 +2,32 @@
 
 用 Rust 写的轻量办公套件，包含表格（.xlsx）和文字文档（.docx），格式调整主要交给 AI。
 
-## 运行
+有两个程序，用的是同一套表格引擎、docx 读写和 AI：
+
+- **桌面客户端** `wps`：原生窗口，界面用 [cpui](https://github.com/DEEIX-AI/cpui) 直接画，不带浏览器。
+- **网页版** `rust-wps`：在浏览器里用，适合装在服务器上。
+
+## 桌面客户端
+
+```bash
+cargo build --release -p rust-wps-desktop
+./target/release/wps               # 或 wps 论文.docx 直接打开文件
+```
+
+新建的文件放在“文档/Rust WPS”，用 `--dir 文件夹` 可以换地方。从别处打开的 docx、xlsx 会保存回原处；第一次保存前，如果文件里有不支持的内容，会在同一文件夹的“原始备份”里留一份原件。csv 会转成 xlsx。
+
+目前只在 Linux（arm64）上编译和测试过，macOS、Windows 还没试。Linux 上“打开文件”需要系统的文件选择器（xdg-desktop-portal、zenity 或 kdialog 之一），也可以把文件拖进窗口。
+
+客户端暂时没有而网页版有的：打印和导出 PDF、修改页眉页脚、插入链接、拖动改图片大小、拖动改表格列宽。
+
+## 网页版
 
 ```bash
 cargo build --release
 ./target/release/rust-wps          # 然后打开 http://127.0.0.1:8787
 ```
 
-程序只有一个可执行文件，前端已经打包在里面。可选参数：`--dir 文档目录`、`--port 端口`、`--host 地址`。
+前端已经打包在可执行文件里。可选参数：`--dir 文档目录`、`--port 端口`、`--host 地址`。
 
 默认只有本机能访问。装在远程服务器上时，在自己电脑上开一条隧道再访问：
 
@@ -58,7 +76,7 @@ ant auth login   # 或设置 ANTHROPIC_API_KEY。ant 命令行：https://platfor
 
 **文档**：公式、图表、文本框、脚注、批注会显示出来并原样保留，但不能在这里编辑。没改过的段落按原始 XML 写回。此外：
 
-- 分页按浏览器排版估算，页数可能和 Word、WPS 略有出入。
+- 分页是自己排版算的，页数可能和 Word、WPS 略有出入。
 - 多个分节的文档，页眉页脚和页码按各节显示，页面大小统一按最后一节显示；分栏显示为单栏。保存时不受影响。
 - 修订中新增的文字可以编辑，删除的文字只读；在这里做的修改不会记录为修订。
 
@@ -73,11 +91,14 @@ ant auth login   # 或设置 ANTHROPIC_API_KEY。ant 命令行：https://platfor
 | `src/word/` | 文档：`read.rs` 读 docx，`write.rs` 写 docx，`ops.rs` 是 AI 的操作，`template.rs`、`import.rs` 套用模板，`number.rs` 算编号和目录 |
 | `src/ai.rs` | AI 工具循环和提示词 |
 | `src/store.rs` | 文件读写 |
-| `src/main.rs` | HTTP 接口 |
+| `desktop/src/layout.rs` | 客户端的文档排版：分行、表格、分页 |
+| `desktop/src/edit.rs` | 客户端的文档编辑：光标、选区、撤销、修改命令 |
+| `desktop/src/doc.rs`、`sheet.rs`、`app.rs` | 客户端的文档界面、表格界面、首页和 AI 面板 |
+| `src/main.rs` | 网页版的 HTTP 接口 |
 | `static/grid.js` | 画布网格 |
 | `static/app.js` | 文件列表、表格编辑、AI 面板 |
 | `static/word.js`、`word-schema.js` | 文档编辑器：分页、工具栏、样式渲染 |
 | `static/vendor/prosemirror.js` | [ProseMirror](https://prosemirror.net) 编辑内核，打包方法见同目录 `LICENSE.txt` |
 | `vendor/ironcalc_base` | 打过补丁的 [IronCalc](https://github.com/ironcalc/ironcalc) 计算引擎，见其中的 `PATCH.md` |
 
-测试：`cargo test`
+测试：`cargo test --workspace`。客户端的部分测试要用真实论文和模板，通过环境变量 `PAPER`、`TPL` 指定，见 `desktop/src/tests.rs`。

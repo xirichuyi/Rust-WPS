@@ -2,7 +2,7 @@
 pub mod model;
 pub mod ops;
 mod import;
-mod number;
+pub mod number;
 mod read;
 pub mod template;
 mod write;
@@ -120,6 +120,13 @@ impl Word {
             self.version += 1;
         }
         Ok(())
+    }
+    /// 顶层内容，供客户端排版和编辑。
+    pub fn blocks(&self) -> &[Node] {
+        &self.doc.content
+    }
+    pub fn raw_attrs(&self) -> &Map<String, Value> {
+        &self.doc.attrs
     }
     pub fn dirty(&self) -> bool {
         self.version != self.saved_version

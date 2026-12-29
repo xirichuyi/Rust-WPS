@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rust WPS</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%23187a4b'/><path d='M4 5h8M4 8h8M4 11h8M8 4v8' stroke='white' stroke-width='1.2'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='5' fill='%2317263c'/><path d='M6 6h12v12H6z' fill='none' stroke='white' stroke-width='1.6'/><circle cx='12' cy='12' r='2.6' fill='%23e2563d'/></svg>">
 <link rel="stylesheet" href="/style.css">
 <style id="word-css"></style>
 <style id="print-css" media="print"></style>
@@ -12,14 +12,19 @@
 <body>
 
 <main id="home" hidden>
-  <div class="home-head">
+  <div class="home-top"><div class="inner">
+    <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z"/><circle cx="12" cy="12" r="2.8"/></svg>Rust WPS</div>
     <h1>我的文件</h1>
-    <button id="btn-upload">打开本地文件</button>
-    <button id="btn-new" class="primary">新建表格</button>
-    <button id="btn-new-word" class="primary">新建文档</button>
+  </div></div>
+  <div class="inner">
+  <div class="tiles">
+    <button id="btn-new-word" class="tile"><svg viewBox="0 0 48 60" aria-hidden="true"><path class="sheet" d="M.5.5h47v59H.5z"/><path class="strong" d="M14 12h20"/><path d="M8 22h32M8 28h32M8 34h32M8 40h32M8 46h18"/></svg><span><b>新建文档</b><small>论文、报告、公文</small></span></button>
+    <button id="btn-new" class="tile"><svg viewBox="0 0 48 60" aria-hidden="true"><path class="sheet" d="M.5.5h47v59H.5z"/><path class="fill" d="M1 10h46v9H1z"/><path d="M1 10h46M1 19h46M1 28h46M1 37h46M1 46h46M16.5 10v36M32 10v36"/></svg><span><b>新建表格</b><small>数据、公式、统计</small></span></button>
+    <button id="btn-upload" class="tile"><svg viewBox="0 0 48 60" aria-hidden="true"><path class="sheet dash" d="M.5.5h47v59H.5z"/><path class="strong" d="M24 40V21M16.5 28 24 20.5 31.5 28"/></svg><span><b>打开本地文件</b><small>也可以直接拖进来</small></span></button>
     <input id="file-input" type="file" accept=".docx,.xlsx,.csv,.txt" multiple hidden>
   </div>
   <div id="files"></div>
+  </div>
 </main>
 
 <div id="editor" hidden>
@@ -28,9 +33,9 @@
     <input id="doc-name" aria-label="文件名" spellcheck="false">
     <span id="save-state"></span>
     <span class="grow"></span>
-    <button id="btn-save">保存</button>
-    <button id="btn-export" aria-haspopup="true">下载</button>
-    <button id="btn-ai" class="primary" aria-pressed="true">AI 助手</button>
+    <button id="btn-save" class="ghost" title="保存 (Ctrl+S)">保存</button>
+    <button id="btn-export" class="ghost" aria-haspopup="true">下载</button>
+    <button id="btn-ai" class="ghost" aria-pressed="true"><i class="dot"></i>AI 助手</button>
   </header>
 
   <div id="toolbar" class="toolbar for-sheet" role="toolbar" aria-label="格式">
@@ -54,17 +59,17 @@
     <button class="icon" data-toggle="underline" data-key="u" title="下划线 (Ctrl+U)" aria-label="下划线"><u>U</u></button>
     <button class="icon" data-toggle="strike" data-key="s" title="删除线" aria-label="删除线"><s>S</s></button>
     <button class="icon" data-pop="font_color" title="文字颜色" aria-label="文字颜色"><span class="swatch-a">A</span></button>
-    <button class="icon" data-pop="fill_color" title="填充颜色" aria-label="填充颜色"><svg viewBox="0 0 16 16"><path d="M3 8 8 3l5 5-5 5zM3 8h10" /><path d="M2 15h12" stroke="#f2b600" stroke-width="2"/></svg></button>
+    <button class="icon" data-pop="fill_color" title="填充颜色" aria-label="填充颜色"><svg viewBox="0 0 16 16"><path d="M3 8 8 3l5 5-5 5zM3 8h10" /><path d="M2 15h12" stroke="#e0a100" stroke-width="2"/></svg></button>
     <button class="icon" data-pop="border" title="边框" aria-label="边框"><svg viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11zM8 2.5v11M2.5 8h11"/></svg></button>
     <i></i>
     <button class="icon" data-align="left" title="左对齐" aria-label="左对齐"><svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h7M2 12h10"/></svg></button>
     <button class="icon" data-align="center" title="居中" aria-label="居中"><svg viewBox="0 0 16 16"><path d="M2 4h12M4.5 8h7M3 12h10"/></svg></button>
     <button class="icon" data-align="right" title="右对齐" aria-label="右对齐"><svg viewBox="0 0 16 16"><path d="M2 4h12M7 8h7M4 12h10"/></svg></button>
     <button class="icon" data-toggle="wrap" data-key="w" title="自动换行" aria-label="自动换行"><svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h9.5a2 2 0 0 1 0 4H8m1.5-1.5L8 12l1.5 1.5M2 12h3"/></svg></button>
-    <button data-do="merge" title="合并并居中，再点一次取消">合并</button>
+    <button class="icon" data-do="merge" title="合并并居中，再点一次取消" aria-label="合并"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM5 8h6M6.5 6.5 5 8l1.5 1.5M9.5 6.5 11 8l-1.5 1.5"/></svg></button>
     <i></i>
-    <button data-do="sort-asc" title="按当前列升序">升序</button>
-    <button data-do="sort-desc" title="按当前列降序">降序</button>
+    <button class="icon" data-do="sort-asc" title="按当前列升序" aria-label="升序"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 13V3M2 5l2-2 2 2M9 4h2M9 8h3.5M9 12h5"/></svg></button>
+    <button class="icon" data-do="sort-desc" title="按当前列降序" aria-label="降序"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v10M2 11l2 2 2-2M9 4h5M9 8h3.5M9 12h2"/></svg></button>
     <button data-do="freeze" title="冻结当前单元格上方的行和左侧的列，再点一次取消">冻结</button>
   </div>
 
@@ -93,16 +98,16 @@
     <button class="icon" data-w="decimal" title="编号" aria-label="编号"><svg viewBox="0 0 16 16"><path d="M7 4h7M7 8h7M7 12h7M2 3l1-.5V6M2 10h2l-2 3h2"/></svg></button>
     <button class="icon" data-w="out" title="减少缩进" aria-label="减少缩进"><svg viewBox="0 0 16 16"><path d="M2 3h12M8 6.5h6M8 9.5h6M2 13h12M5 6 3 8l2 2"/></svg></button>
     <button class="icon" data-w="in" title="增加缩进" aria-label="增加缩进"><svg viewBox="0 0 16 16"><path d="M2 3h12M8 6.5h6M8 9.5h6M2 13h12M3 6l2 2-2 2"/></svg></button>
-    <button data-w="spacing" title="行距、首行缩进、段落间距">行距</button>
+    <button class="icon" data-w="spacing" title="行距、首行缩进、段落间距" aria-label="行距"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v10M2.5 4.5 4 3l1.5 1.5M2.5 11.5 4 13l1.5-1.5M8.5 4H14M8.5 8H14M8.5 12H14"/></svg></button>
     <i></i>
-    <button data-w="table" title="插入表格；光标在表格里时，修改表格">表格</button>
-    <button data-w="image">图片</button>
-    <button data-w="link">链接</button>
-    <button data-w="pb" title="分页符 (Ctrl+Enter)">分页</button>
+    <button class="icon" data-w="table" title="插入表格；光标在表格里时，修改表格" aria-label="表格"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v10h-11zM2.5 6.5h11M2.5 9.8h11M6.2 6.5V13M9.8 6.5V13"/></svg></button>
+    <button class="icon" data-w="image" title="插入图片" aria-label="图片"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v10h-11zM2.5 11l3.2-3.2 2.6 2.6 1.8-1.8 3.4 3.2M10.5 6h.01"/></svg></button>
+    <button class="icon" data-w="link" title="插入链接" aria-label="链接"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 9a2.6 2.6 0 0 0 3.7 0l2-2A2.6 2.6 0 0 0 9 3.3l-.8.8M9 7a2.6 2.6 0 0 0-3.7 0l-2 2A2.6 2.6 0 0 0 7 12.7l.8-.8"/></svg></button>
+    <button class="icon" data-w="pb" title="分页符 (Ctrl+Enter)" aria-label="分页"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2v3.5h8V2M4 14v-3.5h8V14M1.5 8h2M5.5 8h2M9 8h2M13 8h1.5"/></svg></button>
     <button data-w="page" title="纸张、页边距、页眉页脚、页码">页面</button>
     <button data-w="toc" title="插入目录，或按现在的标题和页码更新目录">目录</button>
-    <button data-w="tpl" title="按别人给的模板文件重新排版，例如学校的论文模板">套用模板</button>
-    <button data-w="find" title="查找和替换 (Ctrl+F)">查找</button>
+    <button data-w="tpl" class="key" title="按别人给的模板文件重新排版，例如学校的论文模板">套用模板</button>
+    <button class="icon" data-w="find" title="查找和替换 (Ctrl+F)" aria-label="查找"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9M10.3 10.3 14 14"/></svg></button>
     <input id="image-input" type="file" accept="image/*" multiple hidden>
   </div>
   <div id="find" class="for-word" hidden>
@@ -113,7 +118,7 @@
   </div>
   <div id="formula-bar" class="for-sheet">
     <input id="cell-ref" aria-label="单元格位置" spellcheck="false">
-    <input id="formula" aria-label="单元格内容" spellcheck="false" autocomplete="off">
+    <span class="fx" aria-hidden="true">fx</span><input id="formula" aria-label="单元格内容" spellcheck="false" autocomplete="off">
   </div>
 
   <div id="work">
@@ -132,12 +137,14 @@
     <aside id="ai" aria-label="AI 助手">
       <div id="chat" aria-live="polite"></div>
       <form id="ask">
-        <div id="scope"></div>
-        <textarea id="prompt" rows="3" placeholder="说说想怎么改，例如：把表头改成深蓝色，金额保留两位小数"></textarea>
-        <div class="row">
-          <button type="button" id="chat-clear" class="quiet">清空对话</button>
-          <span class="grow"></span>
-          <button type="submit" id="send" class="primary">发送</button>
+        <div class="composer">
+          <div id="scope"></div>
+          <textarea id="prompt" rows="3" aria-label="告诉 AI 怎么改"></textarea>
+          <div class="row">
+            <button type="button" id="chat-clear" class="quiet">清空对话</button>
+            <span class="grow"></span>
+            <button type="submit" id="send">发送</button>
+          </div>
         </div>
       </form>
     </aside>

@@ -35,7 +35,7 @@ fn roman(mut n: i64) -> String {
     s
 }
 
-fn number(n: i64, fmt: &str) -> String {
+pub fn number(n: i64, fmt: &str) -> String {
     let n = n.max(0);
     let letter = || {
         let i = n.max(1) - 1;

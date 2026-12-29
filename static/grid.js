@@ -204,14 +204,14 @@ export class Grid {
     }
     this.paintHeaders();
     const [fr, fc] = this.frozen;
-    g.fillStyle = '#9aa5a0';
+    g.fillStyle = '#8e99aa';
     if (fr) g.fillRect(0, this.fy - 1, this.w, 1);
     if (fc) g.fillRect(this.fx - 1, 0, 1, this.h);
   }
   paintPane(p) {
     const g = this.g;
     if (this.gridLines) {
-      g.fillStyle = '#e3e7e5';
+      g.fillStyle = '#e6eaf0';
       for (let c = p.c1; c <= p.c2; c++) g.fillRect(this.x(c) + this.cols.size(c) - 1, p.y, 1, p.h);
       for (let r = p.r1; r <= p.r2; r++) g.fillRect(p.x, this.y(r) + this.rows.size(r) - 1, p.w, 1);
     }
@@ -298,7 +298,7 @@ export class Grid {
     const top = st.va === 'top' ? b.y + 2 : st.va === 'center' ? b.y + (b.h - all) / 2 : b.y + b.h - all - 2;
     g.save();
     g.beginPath(); g.rect(x1, b.y, x2 - x1, b.h); g.clip();
-    g.fillStyle = st.fc || '#1d2420';
+    g.fillStyle = st.fc || '#1a2433';
     g.textAlign = ha;
     const x = ha === 'left' ? left : ha === 'right' ? b.x + b.w - 5 : (left + b.x + b.w - 5) / 2;
     lines.forEach((l, i) => {
@@ -330,13 +330,13 @@ export class Grid {
     const g = this.g, b = this.rect(this.sel);
     const m = this.merge(this.active.r, this.active.c);
     const a = this.rect(m || { r1: this.active.r, c1: this.active.c, r2: this.active.r, c2: this.active.c });
-    g.fillStyle = '#187a4b18';
+    g.fillStyle = '#2a54a514';
     g.beginPath(); g.rect(b.x, b.y, b.w, b.h); g.rect(a.x, a.y, a.w, a.h); g.fill('evenodd');
-    g.strokeStyle = '#187a4b'; g.lineWidth = 2;
+    g.strokeStyle = '#2a54a5'; g.lineWidth = 2;
     g.strokeRect(b.x, b.y, b.w - 1, b.h - 1);
-    g.fillStyle = '#187a4b'; g.fillRect(b.x + b.w - 5, b.y + b.h - 5, 7, 7);
+    g.fillStyle = '#2a54a5'; g.fillRect(b.x + b.w - 5, b.y + b.h - 5, 7, 7);
     g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(b.x + b.w - 5.5, b.y + b.h - 5.5, 7, 7);
-    for (const [area, color] of [[this.fillTo, '#187a4b'], [this.marks, '#66706a'], [this.point, '#2563c9']]) {
+    for (const [area, color] of [[this.fillTo, '#2a54a5'], [this.marks, '#5d6879'], [this.point, '#c8402a']]) {
       if (!area) continue;
       const f = this.rect(area);
       g.strokeStyle = color; g.setLineDash([4, 3]); g.lineWidth = 1.5;
@@ -346,7 +346,7 @@ export class Grid {
   paintHeaders() {
     const g = this.g, s = this.sel;
     g.font = `12px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = '#f5f7f6';
+    g.fillStyle = '#f4f6f9';
     g.fillRect(0, 0, this.w, HEAD_H); g.fillRect(0, 0, HEAD_W, this.h);
     const done = new Set();
     for (const p of this.panes()) {
@@ -356,9 +356,9 @@ export class Grid {
         for (let c = p.c1; c <= p.c2; c++) {
           const x = this.x(c), w = this.cols.size(c), on = c >= s.c1 && c <= s.c2;
           if (!w) continue;
-          if (on) { g.fillStyle = '#d3e8dc'; g.fillRect(x, 0, w, HEAD_H); }
-          g.fillStyle = on ? '#11613a' : '#66706a'; g.fillText(colName(c), x + w / 2, HEAD_H / 2 + 1);
-          g.fillStyle = '#d5dbd8'; g.fillRect(x + w - 1, 0, 1, HEAD_H);
+          if (on) { g.fillStyle = '#dbe4f5'; g.fillRect(x, 0, w, HEAD_H); }
+          g.fillStyle = on ? '#1f4187' : '#5d6879'; g.fillText(colName(c), x + w / 2, HEAD_H / 2 + 1);
+          g.fillStyle = '#dfe4ec'; g.fillRect(x + w - 1, 0, 1, HEAD_H);
         }
         g.restore();
       }
@@ -368,15 +368,15 @@ export class Grid {
         for (let r = p.r1; r <= p.r2; r++) {
           const y = this.y(r), h = this.rows.size(r), on = r >= s.r1 && r <= s.r2;
           if (!h) continue;
-          if (on) { g.fillStyle = '#d3e8dc'; g.fillRect(0, y, HEAD_W, h); }
-          g.fillStyle = on ? '#11613a' : '#66706a'; g.fillText(r, HEAD_W / 2, y + h / 2 + 1);
-          g.fillStyle = '#d5dbd8'; g.fillRect(0, y + h - 1, HEAD_W, 1);
+          if (on) { g.fillStyle = '#dbe4f5'; g.fillRect(0, y, HEAD_W, h); }
+          g.fillStyle = on ? '#1f4187' : '#5d6879'; g.fillText(r, HEAD_W / 2, y + h / 2 + 1);
+          g.fillStyle = '#dfe4ec'; g.fillRect(0, y + h - 1, HEAD_W, 1);
         }
         g.restore();
       }
     }
-    g.fillStyle = '#f5f7f6'; g.fillRect(0, 0, HEAD_W, HEAD_H);
-    g.fillStyle = '#c5cdc9'; g.fillRect(0, HEAD_H - 1, this.w, 1); g.fillRect(HEAD_W - 1, 0, 1, this.h);
+    g.fillStyle = '#f4f6f9'; g.fillRect(0, 0, HEAD_W, HEAD_H);
+    g.fillStyle = '#cbd2dd'; g.fillRect(0, HEAD_H - 1, this.w, 1); g.fillRect(HEAD_W - 1, 0, 1, this.h);
   }
 
   // ---- 鼠标 ----
