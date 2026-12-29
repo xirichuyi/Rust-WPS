@@ -1110,7 +1110,7 @@ impl Flow {
         }
     }
     fn raw(&mut self, p: &Rc<ParaBox>, x: f32, y: f32, w: f32) {
-        self.push(Item::Fill { x, y, w, h: p.h, color: Color::hex(0xf4f6f9) });
+        self.push(Item::Fill { x, y, w, h: p.h, color: Color::hex(0xf4f4f5) });
         for (line, l) in p.lines.iter().enumerate() { self.push(Item::Raw { pb: p.clone(), line, x, y: y + l.y }); }
     }
 }

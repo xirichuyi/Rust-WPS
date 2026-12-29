@@ -1,37 +1,18 @@
-//! 配色和小控件。蓝黑墨水写字，朱笔批改：朱红只用在 AI 上。
+//! 配色和小控件。颜色全部取自 cpui 的默认浅色主题：白底、中性灰、细分割线，强调色只有一种蓝。
 use cpui::{Button, ButtonVariant, Color, Element, IconName, Rect, Theme, Ui};
 
 pub const WHITE: Color = Color::hex(0xffffff);
-pub const INK: Color = Color::hex(0x17263c);
-pub const INK_2: Color = Color::hex(0x24374f);
-pub const TEXT: Color = Color::hex(0x1a2433);
-pub const MUTED: Color = Color::hex(0x5d6879);
-pub const LINE: Color = Color::hex(0xdde3ec);
-pub const GRID: Color = Color::hex(0xe4e8ef);
-pub const BG: Color = Color::hex(0xf4f6f9);
-pub const DESK: Color = Color::hex(0xe1e6ee);
-pub const BLUE: Color = Color::hex(0x2a54a5);
-pub const TINT: Color = Color::hex(0xe8eef9);
-pub const RED: Color = Color::hex(0xc8402a);
-pub const RED_DOT: Color = Color::hex(0xe2563d);
-pub const GREEN: Color = Color::hex(0x1f7a55);
+pub const TEXT: Color = Color::hex(0x18181b);
+pub const MUTED: Color = Color::hex(0x6d6d76);
+pub const LINE: Color = Color::hex(0xe4e4e7);
+pub const LINE_2: Color = Color::hex(0xc4c4cc);
+pub const GRID: Color = Color::hex(0xe9e9eb);
+pub const BG: Color = Color::hex(0xf4f4f5);
+pub const BLUE: Color = Color::hex(0x2563eb);
 
 pub fn theme() -> Theme {
-    let mut t = Theme::light().with_accent(BLUE).with_radius(6).with_font_size(13.5);
-    t.background = WHITE;
-    t.surface = WHITE;
-    t.foreground = TEXT;
-    t.muted = BG;
-    t.muted_foreground = MUTED;
-    t.border = LINE;
-    t.border_strong = Color::hex(0xc5cedb);
-    t.secondary = TINT;
-    t.secondary_foreground = BLUE;
-    t.success = GREEN;
-    t.selection = BLUE.alpha(0.2);
-    t.control_height = 32.0;
-    t.control_height_sm = 28.0;
-    t
+    // 工具栏的小按钮比默认的 24 高一点，好点中
+    Theme { control_height_sm: 28.0, ..Theme::light().with_font_size(14.0) }
 }
 
 /// 工具栏上的图标按钮
@@ -48,15 +29,15 @@ pub fn gap(ui: &mut Ui<'_>) {
 
 const SWATCHES: [u32; 20] = [
     0x000000, 0x44546a, 0x7f7f7f, 0xbfbfbf, 0xffffff, 0xc00000, 0xff0000, 0xed7d31, 0xffc000, 0xffff00,
-    0x00b050, 0x1f7a55, 0x00b0f0, 0x2a54a5, 0x7030a0, 0xfbe5d6, 0xfff2cc, 0xe2f0d9, 0xdeebf7, 0xe4dfec,
+    0x00b050, 0x1f7a55, 0x00b0f0, 0x2563eb, 0x7030a0, 0xfbe5d6, 0xfff2cc, 0xe2f0d9, 0xdeebf7, 0xe4dfec,
 ];
-/// 颜色按钮：点开是一排常用色。返回选中的颜色，空字符串表示恢复自动
-pub fn colors(ui: &mut Ui<'_>, text: &str, now: Option<Color>, tip: &str) -> Option<String> {
+/// 颜色按钮：图标下面一条当前颜色，点开是一排常用色。返回选中的颜色，空字符串表示恢复自动
+pub fn colors(ui: &mut Ui<'_>, icon: IconName, now: Option<Color>, tip: &str) -> Option<String> {
     let mut pick = None;
     let mut trigger = None;
     ui.column().items_center().children(|ui| {
-        trigger = Some(word(ui, text, tip, false).aria_label(tip).response());
-        ui.row().w(16).h(3).offset(0, -4).bg(now.unwrap_or(Color::hex(0xc5cedb))).children(|_| {});
+        trigger = Some(tool(ui, icon, tip, false).response());
+        ui.row().w(14).h(3).rounded(1).offset(0, -5).bg(now.unwrap_or(TEXT)).children(|_| {});
     });
     let trigger = trigger?;
     ui.key(tip, |ui| ui.popover(&trigger).w(188).children(|ui| {
@@ -65,7 +46,7 @@ pub fn colors(ui: &mut Ui<'_>, text: &str, now: Option<Color>, tip: &str) -> Opt
                 ui.key(r, |ui| ui.row().gap(6).children(|ui| for c in row {
                     let r = ui.key(*c, |ui| ui.canvas(28, 22).aria_label(format_args!("#{c:06x}")).paint(|p| {
                         let (w, h) = p.size();
-                        p.rounded(Rect::new(0.0, 0.0, w, h), 4.0, Color::hex(0xc5cedb));
+                        p.rounded(Rect::new(0.0, 0.0, w, h), 4.0, Color::hex(0xc4c4cc));
                         p.rounded(Rect::new(1.0, 1.0, w - 2.0, h - 2.0), 3.0, Color::hex(*c));
                     }));
                     if r.clicked() { pick = Some(format!("#{c:06X}")); }
@@ -76,18 +57,4 @@ pub fn colors(ui: &mut Ui<'_>, text: &str, now: Option<Color>, tip: &str) -> Opt
         if pick.is_some() { ui.close_popover(); }
     }));
     pick
-}
-
-/// 深色标题栏里用的主题
-pub fn on_ink() -> Theme {
-    let mut t = theme();
-    t.background = INK;
-    t.surface = INK_2;
-    t.foreground = Color::hex(0xeef2f8);
-    t.muted = INK_2;
-    t.muted_foreground = Color::hex(0x9fb0c7);
-    t.border = Color::hex(0x3a4f6b);
-    t.secondary = INK_2;
-    t.secondary_foreground = WHITE;
-    t
 }

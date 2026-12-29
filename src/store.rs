@@ -289,6 +289,12 @@ impl Store {
         Ok(())
     }
 
+    /// 关掉文件：放掉内存里的内容，没保存的修改不再保留。
+    pub fn forget(&self, name: &str) {
+        lock(&self.books).remove(name);
+        lock(&self.words).remove(name);
+    }
+
     /// 退出时把没保存的内容另存一份。
     pub fn rescue(&self) {
         self.rescue_all(&self.books);

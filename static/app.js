@@ -6,28 +6,42 @@ import { word } from '/word.js';
 const isWord = n => /\.docx$/i.test(n);
 const openDoc = name => { location.hash = '/' + encodeURIComponent(name); };
 const svg = d => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}"/></svg>`;
-const DOC = svg('M5 5h6M5 8h6M5 11h3.5'), SHEET = svg('M3.5 4h9v8h-9zM3.5 6.7h9M3.5 9.3h9M7 4v8'), TRASH = svg('M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5');
+const DOC = svg('M3.5 1.5h6l3 3v10h-9zM6 8h4M6 11h4'), SHEET = svg('M2.5 2.5h11v11h-11zM2.5 6h11M2.5 9.75h11M8 2.5v11'), TRASH = svg('M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5');
 // 今天、昨天只写时间，今年的不写年份
 function when(t) {
   const d = new Date(t), now = new Date(), hm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
   const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
   return days === 0 ? `今天 ${hm}` : days === 1 ? `昨天 ${hm}` : `${d.getFullYear() === now.getFullYear() ? '' : d.getFullYear() + '年'}${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
 }
+let files = [], kind = 'all';
+const KINDS = { all: '全部文件', word: '文档', sheet: '表格' };
+function drawFiles() {
+  const q = $('#search').value.trim().toLowerCase(), of = k => files.filter(f => k === 'all' || isWord(f.name) === (k === 'word'));
+  for (const b of $('#kinds').children) { b.setAttribute('aria-current', b.dataset.kind === kind); b.lastElementChild.textContent = of(b.dataset.kind).length; }
+  $('#home h1').textContent = KINDS[kind];
+  const rows = of(kind).filter(f => f.name.toLowerCase().includes(q)).map(f => {
+    const word = isWord(f.name), title = f.name.replace(/\.(xlsx|docx)$/i, '');
+    const del = el('button', { className: 'icon', title: '移到回收站', ariaLabel: `删除 ${title}`, innerHTML: TRASH });
+    del.onclick = guard(async () => { await api('DELETE', '/api/files/' + encodeURIComponent(f.name)); toast('已移到文档目录里的“回收站”文件夹'); showHome(); });
+    const link = el('a', { href: '#/' + encodeURIComponent(f.name) }, el('i', { className: 'kind', innerHTML: word ? DOC : SHEET }), el('b', { textContent: title }),
+      el('span', { textContent: f.dirty ? '未保存' : '', className: 'dirty' }), el('time', { textContent: when(f.modified) }), el('span', { className: 'size', textContent: f.size < 1048576 ? `${Math.ceil(f.size / 1024)} KB` : `${(f.size / 1048576).toFixed(1)} MB` }));
+    return el('div', { className: 'file' }, link, del);
+  });
+  $('#files').replaceChildren(...rows.length ? [el('div', { className: 'file-head' }, el('b', { textContent: '名称' }), el('time', { textContent: '修改时间' }), el('span', { className: 'size', textContent: '大小' })), ...rows]
+    : [el('div', { className: 'empty' }, el('b', { textContent: q ? '没有找到' : '还没有文件' }), q ? '换个词试试' : '从上面新建一个，或把 docx、xlsx、csv、txt 拖到这里')]);
+}
 const showHome = guard(async () => {
   document.title = 'Rust WPS';
   $('#editor').hidden = true; $('#home').hidden = false;
-  const { files } = await api('GET', '/api/files');
-  const box = $('#files');
-  box.replaceChildren(...files.map(f => {
-    const word = isWord(f.name), title = f.name.replace(/\.(xlsx|docx)$/i, '');
-    const del = el('button', { className: 'icon', title: '删除', ariaLabel: `删除 ${title}`, innerHTML: TRASH });
-    del.onclick = guard(async () => { await api('DELETE', '/api/files/' + encodeURIComponent(f.name)); toast('已移到文档目录里的“回收站”文件夹'); showHome(); });
-    const link = el('a', { href: '#/' + encodeURIComponent(f.name) }, el('i', { className: 'kind ' + (word ? 'word' : 'sheet'), innerHTML: word ? DOC : SHEET }), el('b', { textContent: title }),
-      el('span', { textContent: f.dirty ? '未保存' : '', className: 'dirty' }), el('span', { textContent: word ? '文档' : '表格' }), el('time', { textContent: when(f.modified) }));
-    return el('div', { className: 'file' }, link, del);
-  }));
-  if (!files.length) box.append(el('div', { className: 'empty', textContent: '还没有文件。新建一个，或把 .docx、.xlsx、.csv、.txt 文件拖到这里。' }));
+  ({ files } = await api('GET', '/api/files'));
+  drawFiles();
 });
+$('#kinds').onclick = e => { const b = e.target.closest('button'); if (b) { kind = b.dataset.kind; drawFiles(); } };
+$('#search').oninput = drawFiles;
+// 首页的“套用模板”：先选论文，打开后接着选模板
+let wantTemplate = false;
+$('#btn-tpl').onclick = () => { toast('先选你的论文，打开后再选学校的模板'); $('#paper-input').click(); };
+$('#paper-input').onchange = e => { wantTemplate = e.target.files.length > 0; uploadAll([...e.target.files]).finally(() => { if (!location.hash) wantTemplate = false; }); e.target.value = ''; };
 const uploadAll = guard(async list => {
   let last;
   for (const f of list) last = (await api('POST', `/api/upload?tz=${encodeURIComponent(tz)}&name=${encodeURIComponent(f.name)}`, new Blob([f]))).name;
@@ -132,6 +146,7 @@ const route = guard(async () => {
     document.title = name.replace(/\.docx$/i, '');
     $('#doc-name').value = document.title;
     resetChatView();
+    if (wantTemplate) { wantTemplate = false; $('[data-w=tpl]').click(); }
     return;
   }
   Object.assign(S, { name, sheet: 0, meta: null, views: {} });
@@ -596,5 +611,6 @@ $('#prompt').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isCom
 $('#chat-clear').onclick = guard(async () => { await api('DELETE', base() + '/ai'); resetChatView(); });
 $('#btn-ai').onclick = e => { const p = $('#ai'); p.hidden = !p.hidden; e.currentTarget.ariaPressed = String(!p.hidden); };
 
+addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !$('#editor').hidden) { e.preventDefault(); $('#ai').hidden = false; $('#btn-ai').ariaPressed = 'true'; $('#prompt').focus(); } });
 if (innerWidth <= 760) $('#btn-ai').click(); // 小屏幕先把地方留给正文
 route();

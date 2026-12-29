@@ -306,4 +306,50 @@ fn small_window() {
     t.key(Key::SelectAll); t.click(cpui_test::Role::Button, "文字颜色"); settle(&mut t); shot(&mut t, "colors"); t.key(Key::Escape); settle(&mut t);
     t.shortcut(Shortcut::command('f')); settle(&mut t); shot(&mut t, "find");
     t.app.new_file("sheet").unwrap(); shot(&mut t, "small-sheet");
+    for _ in 0..12 { t.app.new_file("word").unwrap(); } shot(&mut t, "many-tabs"); assert!({ t.type_text("字"); settle(&mut t); t.click(cpui_test::Role::Button, "保存"); settle(&mut t); !t.app.page().dirty() });
+    t.app.go_home().unwrap(); shot(&mut t, "small-home");
+}
+
+/// 多个文件用标签切换：内容、撤销、滚动位置都留着；关掉没保存的要先问
+#[test]
+fn tabs_flow() {
+    use cpui_test::Role;
+    let mut t = app("tabs", 1240.0, 820.0);
+    t.app.new_file("word").unwrap(); settle(&mut t); shot(&mut t, "empty-word"); t.type_text("第一个文件"); settle(&mut t);
+    t.app.new_file("sheet").unwrap(); settle(&mut t); t.type_text("表格内容"); t.key(Key::Enter); settle(&mut t);
+    shot(&mut t, "tabs");
+    t.app.go_home().unwrap(); settle(&mut t); shot(&mut t, "home-tabs");
+    // 从首页再点开同一个文件，回到原来的标签，撤销还能用
+    t.app.switch(0).unwrap(); settle(&mut t);
+    assert_eq!(t.app.page().ed.blocks[0].plain(), "第一个文件"); assert!(t.app.page().ed.can_undo()); assert_eq!(t.app.tab_names().len(), 2);
+    t.shortcut(Shortcut::command('w')); settle(&mut t); assert_eq!(t.app.tab_names().len(), 2); shot(&mut t, "shut");
+    t.click(Role::Button, "取消"); settle(&mut t); assert_eq!(t.app.tab_names().len(), 2);
+    // 保存后关闭，自动换到旁边的标签
+    t.shortcut(Shortcut::command('w')); settle(&mut t); t.key(Key::Escape); settle(&mut t); t.shortcut(Shortcut::command('s')); settle(&mut t);
+    t.shortcut(Shortcut::command('w')); settle(&mut t);
+    assert_eq!(t.app.tab_names(), ["新建表格.xlsx"]); assert_eq!(t.app.grid().shown(1, 1), "表格内容");
+    // 不保存就关：修改丢掉，重新打开是空的
+    t.shortcut(Shortcut::command('w')); settle(&mut t); t.click(Role::Button, "不保存"); settle(&mut t);
+    assert!(t.app.tab_names().is_empty());
+    let s = Store::new(t.app.dir()).unwrap();
+    assert_eq!(s.word("新建文档.docx").unwrap().book().blocks()[0].plain(), "第一个文件");
+    let p = t.app.dir().join("新建表格.xlsx"); t.app.open_path(&p).unwrap(); settle(&mut t); assert_eq!(t.app.grid().shown(1, 1), "");
+}
+
+/// 缩放后点哪里，光标就到哪里
+#[test]
+fn zoom_hits() {
+    let mut t = app("zoom", 1240.0, 820.0);
+    t.app.new_file("word").unwrap(); settle(&mut t); t.type_text("甲乙丙丁戊己庚辛"); t.key(Key::Enter); t.type_text("第二段"); settle(&mut t);
+    for z in [0.5, 1.0, 1.5, 2.0] {
+        t.app.page().set_zoom(z); settle(&mut t);
+        for off in [0, 3, 8] {
+            let p = crate::edit::Pos { path: vec![0], off };
+            t.app.page().ed.set(p.clone()); t.app.page().show_caret(false); settle(&mut t);
+            let c = t.app.page().caret_at(); t.app.page().ed.set(crate::edit::Pos { path: vec![1], off: 0 }); settle(&mut t);
+            std::thread::sleep(std::time::Duration::from_millis(460));
+            t.click_at(c); settle(&mut t); assert_eq!(t.app.page().ed.head, p, "缩放 {z}");
+        }
+        if z == 1.5 { shot(&mut t, "zoom"); }
+    }
 }

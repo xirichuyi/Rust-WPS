@@ -50,6 +50,8 @@ pub struct Page {
     rev: u64,
     pub words: (u64, usize),
     pub want_template: bool,
+    pub want_ai: bool,
+    zoom: f32,
     link: Option<String>,
 }
 #[derive(Default)]
@@ -61,7 +63,7 @@ impl Page {
         Ok(Page {
             doc, ed, engine: Engine::default(), lay: Layout::default(), laid: 0, scroll: (0.0, 0.0), size: (800.0, 600.0), origin: (0.0, 0.0),
             drag: None, goal: None, preedit: String::new(), clip: None, bitmaps: RefCell::default(), scaled: RefCell::default(), find: None,
-            grab_focus: true, focused: true, blink: Instant::now(), click: (Instant::now(), (-9.0, -9.0), 0), err: None, rev: 0, words: (0, 0), want_template: false, link: None,
+            grab_focus: true, focused: true, blink: Instant::now(), click: (Instant::now(), (-9.0, -9.0), 0), err: None, rev: 0, words: (0, 0), want_template: false, want_ai: false, zoom: 1.0, link: None,
         })
     }
     pub fn relayout(&mut self, fs: &cpui::FontSystem) {
@@ -105,7 +107,7 @@ impl Page {
         (if i == j { i.to_string() } else { format!("{i}-{j}") }, self.ed.text().chars().take(2000).collect())
     }
     pub fn page_now(&self) -> usize {
-        let y = self.scroll.1 + self.size.1 / 2.0;
+        let y = (self.scroll.1 + self.size.1 / 2.0) / self.zoom;
         (0..self.lay.pages.len()).rev().find(|i| self.lay.page_top(*i) <= y).unwrap_or(0) + 1
     }
 
@@ -121,24 +123,24 @@ impl Page {
         let cur = self.ed.at(&self.ed.range().0).and_then(|n| n.str("style").map(str::to_string));
         let mut style = cur.or_else(|| attrs.styles.iter().find(|s| s.default && s.kind == "paragraph").map(|s| s.id.clone())).unwrap_or_default();
         let list: Vec<(String, String)> = attrs.styles.iter().filter(|s| s.kind == "paragraph" && (!s.hidden || s.id == style)).map(|s| (s.id.clone(), style_name(&s.name))).collect();
-        if ui.select(&mut style, &list).w(106).aria_label("段落样式").changed() { self.ed.set_style(&style); }
+        if ui.select(&mut style, &list).small().w(106).aria_label("段落样式").changed() { self.ed.set_style(&style); }
         let name = r.ea.clone().unwrap_or_else(|| "宋体".into());
         let mut font = name.clone();
         let mut names: Vec<(String, String)> = FAMILIES.iter().map(|f| (f.0.to_string(), f.0.to_string())).collect();
         if !names.iter().any(|n| n.0 == font) { names.insert(0, (font.clone(), font.clone())); }
-        if ui.select(&mut font, &names).w(112).aria_label("字体").changed() {
+        if ui.select(&mut font, &names).small().w(112).aria_label("字体").changed() {
             let cjk = FAMILIES.iter().any(|f| f.0 == font && f.1);
             self.ed.set_font(&font, cjk);
         }
         let mut size = (r.size.unwrap_or(10.5) * 10.0) as i64;
         let mut sizes: Vec<(i64, String)> = SIZES.iter().map(|(n, v)| ((v * 10.0) as i64, n.to_string())).collect();
         if !sizes.iter().any(|s| s.0 == size) { sizes.insert(0, (size, format!("{}", size as f64 / 10.0))); }
-        if ui.select(&mut size, &sizes).w(84).aria_label("字号").changed() { self.ed.set_value("size", json!(size as f64 / 10.0)); }
+        if ui.select(&mut size, &sizes).small().w(84).aria_label("字号").changed() { self.ed.set_value("size", json!(size as f64 / 10.0)); }
         for (icon, tip, k, on) in [(IconName::Bold, "加粗", "b", r.b), (IconName::Italic, "倾斜", "i", r.i), (IconName::Underline, "下划线", "u", r.u), (IconName::Strikethrough, "删除线", "s", r.s)] {
             if tool(ui, icon, tip, on == Some(true)).clicked() { self.ed.toggle(k); }
         }
-        if let Some(c) = colors(ui, "字", color(r.color.as_deref()), "文字颜色") { self.ed.set_value("color", if c.is_empty() { Value::Null } else { json!(c.to_lowercase()) }); }
-        if let Some(c) = colors(ui, "底", color(r.hl.as_deref()), "突出显示") { self.ed.set_value("hl", if c.is_empty() { Value::Null } else { json!(c.to_lowercase()) }); }
+        if let Some(c) = colors(ui, IconName::Font, color(r.color.as_deref()), "文字颜色") { self.ed.set_value("color", if c.is_empty() { Value::Null } else { json!(c.to_lowercase()) }); }
+        if let Some(c) = colors(ui, IconName::Highlight, Some(color(r.hl.as_deref()).unwrap_or(LINE_2)), "突出显示") { self.ed.set_value("hl", if c.is_empty() { Value::Null } else { json!(c.to_lowercase()) }); }
         gap(ui);
         for (icon, tip, k) in [(IconName::AlignLeft, "左对齐", "left"), (IconName::AlignCenter, "居中", "center"), (IconName::AlignRight, "右对齐", "right"), (IconName::AlignJustify, "两端对齐", "justify")] {
             if tool(ui, icon, tip, p.align.as_deref().unwrap_or("left") == k).clicked() { self.ed.set_para(|_, st| json!({"align": (st.align.as_deref().unwrap_or("left") != k).then_some(k)})); }
@@ -235,6 +237,36 @@ impl Page {
         if keep { self.find = Some(f); } else { self.grab_focus = true; }
     }
 
+    #[cfg(test)]
+    pub fn caret_at(&self) -> (f32, f32) { let (x, y, h) = self.caret().unwrap(); (self.origin.0 + x, self.origin.1 + y + h / 2.0) }
+    pub fn set_zoom(&mut self, z: f32) {
+        let z = (z.clamp(0.5, 3.0) * 100.0).round() / 100.0;
+        self.scroll.1 *= z / self.zoom;
+        self.zoom = z;
+        let max = self.max_scroll();
+        self.scroll = (max.0 / 2.0, self.scroll.1.clamp(0.0, max.1));
+        self.show_caret_x();
+        self.rev += 1;
+    }
+    /// 底部状态栏：页数、字数、缩放
+    pub fn status(&mut self, ui: &mut Ui<'_>) {
+        ui.row().w_fill().h(34).pl(14).pr(8).gap(16).items_center().children(|ui| {
+            ui.text(format_args!("第 {} 页，共 {} 页", self.page_now(), self.lay.pages.len())).text_sm().muted();
+            ui.text(format_args!("{} 字", self.words.1)).text_sm().muted();
+            ui.spacer();
+            ui.row().gap(2).items_center().children(|ui| {
+                if tool(ui, IconName::Minus, "缩小", false).clicked() { self.set_zoom(self.zoom - 0.1); }
+                let b = word(ui, &format!("{:.0}%", self.zoom * 100.0), "缩放：按住 Ctrl 滚动滚轮也可以", false).response();
+                ui.dropdown_menu(&b).children(|ui| {
+                    for z in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] { if ui.menu_item(format_args!("{:.0}%", z * 100.0)).clicked() { self.set_zoom(z); } }
+                    ui.menu_separator();
+                    if ui.menu_item("适合宽度").clicked() { self.set_zoom((self.size.0 - 60.0) / self.lay.w.max(1.0)); }
+                });
+                if tool(ui, IconName::Plus, "放大", false).clicked() { self.set_zoom(self.zoom + 0.1); }
+            });
+        });
+    }
+
     // ======== 正文 ========
     pub fn ui(&mut self, ui: &mut Ui<'_>) {
         let fs = ui.font_system().clone();
@@ -266,6 +298,8 @@ impl Page {
         if area.focused() && let Some((x, y, h)) = self.caret() { ui.set_ime_caret(&area, Rect::new(x, y, 2.0, h)); }
         ui.context_menu(&area).children(|ui| {
             let empty = self.ed.empty();
+            if ui.menu_item("让 AI 改这里…").clicked() { self.want_ai = true; }
+            ui.menu_separator();
             if ui.menu_item("剪切").disabled(empty).clicked() { self.copy(ui, true); }
             if ui.menu_item("复制").disabled(empty).clicked() { self.copy(ui, false); }
             if ui.menu_item("粘贴").clicked() && let Some(t) = ui.clipboard_text() { self.paste(&t); }
@@ -301,14 +335,22 @@ impl Page {
         match &self.clip { Some((c, n)) if c == t => self.ed.paste_nodes(&n.clone()), _ => self.ed.paste_text(t) }
     }
 
-    fn left(&self) -> f32 { ((self.size.0 - 12.0 - self.lay.w) / 2.0).max(16.0) - self.scroll.0 }
+    fn left(&self) -> f32 { ((self.size.0 - 12.0 - self.lay.w * self.zoom) / 2.0).max(16.0) - self.scroll.0 }
     /// 光标在控件里的位置
     fn caret(&self) -> Option<(f32, f32, f32)> {
         let (x, y, h) = self.lay.caret(self.lay.leaf(&self.ed.head.path)?, self.ed.head.off);
-        Some((x + self.left(), y - self.scroll.1, h))
+        let z = self.zoom;
+        Some((x * z + self.left(), y * z - self.scroll.1, h * z))
     }
-    fn max_scroll(&self) -> (f32, f32) { ((self.lay.w + 32.0 - self.size.0 + 12.0).max(0.0), (self.lay.height() - self.size.1).max(0.0)) }
+    fn max_scroll(&self) -> (f32, f32) { ((self.lay.w * self.zoom + 32.0 - self.size.0 + 12.0).max(0.0), (self.lay.height() * self.zoom - self.size.1).max(0.0)) }
+    /// 页面比窗口宽时，横向也要能看到光标
+    fn show_caret_x(&mut self) {
+        let (Some((x, ..)), w, max) = (self.caret(), self.size.0, self.max_scroll().0) else { return };
+        let to = if x < 24.0 { x - 60.0 } else if x > w - 40.0 { x - w + 80.0 } else { return };
+        self.scroll.0 = (self.scroll.0 + to).clamp(0.0, max);
+    }
     pub fn show_caret(&mut self, center: bool) {
+        self.show_caret_x();
         let Some((_, y, h)) = self.caret() else { return };
         let (top, bottom) = (30.0, self.size.1 - 40.0);
         if center && (y < top || y + h > bottom) { self.scroll.1 += y - self.size.1 / 3.0; }
@@ -318,7 +360,7 @@ impl Page {
         self.rev += 1;
     }
     fn hit(&self, x: f32, y: f32) -> Option<Pos> {
-        let (l, off) = self.lay.hit(x - self.left(), y + self.scroll.1)?;
+        let (l, off) = self.lay.hit((x - self.left()) / self.zoom, (y + self.scroll.1) / self.zoom)?;
         Some(Pos { path: self.lay.leaves[l].path.clone(), off })
     }
 
@@ -329,7 +371,8 @@ impl Page {
         let i = ui.input();
         let (shift, down, cmd, sx, sy) = (i.shift, i.down, i.command, i.scroll_x, i.scroll);
         let max = self.max_scroll();
-        if area.hovered() && (sx != 0.0 || sy != 0.0) {
+        if area.hovered() && cmd && sy != 0.0 { self.set_zoom(self.zoom * if sy > 0.0 { 1.1 } else { 1.0 / 1.1 }); }
+        else if area.hovered() && (sx != 0.0 || sy != 0.0) {
             self.scroll = ((self.scroll.0 - sx).clamp(0.0, max.0), (self.scroll.1 - sy).clamp(0.0, max.1));
             self.rev += 1;
         }
@@ -452,7 +495,7 @@ impl Page {
             best.map(|(_, _, i, k)| { let l = &self.lay.leaves[i]; Pos { path: l.path.clone(), off: crate::layout::at_x(&l.pb.lines[k], gx - l.x) } })
         } else {
             self.scroll.1 = (self.scroll.1 + d).clamp(0.0, self.max_scroll().1);
-            self.lay.hit(gx, y + h / 2.0 + d).map(|(l, off)| Pos { path: self.lay.leaves[l].path.clone(), off })
+            self.lay.hit(gx, y + h / 2.0 + d / self.zoom).map(|(l, off)| Pos { path: self.lay.leaves[l].path.clone(), off })
         };
         if let Some(p) = to { self.ed.select(p, extend); }
     }
@@ -481,53 +524,59 @@ impl Page {
     // ======== 绘制 ========
     pub fn paint(&self, f: &mut Frame<'_>, area: Rect) {
         f.within(area, |f| {
-            f.rect(area, DESK);
+            f.rect(area, BG);
             let (ox, oy) = (area.x + self.left(), area.y - self.scroll.1);
+            let z = self.zoom;
             let (a, b) = self.ed.range();
             let hits: &[(Pos, Pos)] = self.find.as_ref().map_or(&[], |f| &f.hits);
             for (i, p) in self.lay.pages.iter().enumerate() {
-                let top = oy + self.lay.page_top(i);
-                if top > area.y + area.h || top + self.lay.ph < area.y { continue; }
-                let paper = Rect::new(ox, top, self.lay.w, self.lay.ph);
-                f.shadow(paper, 2.0, 14.0, 3.0, INK.alpha(0.16), None);
+                let top = oy + self.lay.page_top(i) * z;
+                if top > area.y + area.h || top + self.lay.ph * z < area.y { continue; }
+                let paper = Rect::new(ox, top, self.lay.w * z, self.lay.ph * z);
+                f.rounded(Rect::new(paper.x - 1.0, paper.y - 1.0, paper.w + 2.0, paper.h + 2.0), 2.0, LINE);
                 f.rounded(paper, 2.0, WHITE);
                 self.header(f, paper, &p.head, true);
                 self.header(f, paper, &p.foot, false);
                 for it in &p.items { self.item(f, it, (ox, oy), area, (&a, &b), hits); }
             }
             if self.focused && self.ed.empty() && let Some((x, y, h)) = self.caret() {
-                let size = self.lay.leaf(&self.ed.head.path).map_or(14.0, |l| { let p = &self.lay.leaves[l].pb; p.lines[crate::layout::line_of(p, self.ed.head.off)].size });
+                let size = self.lay.leaf(&self.ed.head.path).map_or(14.0, |l| { let p = &self.lay.leaves[l].pb; p.lines[crate::layout::line_of(p, self.ed.head.off)].size }) * z;
                 let (x, y, h) = (area.x + x, area.y + y + (h - size * 1.25) / 2.0, size * 1.25);
+                if self.words.1 == 0 && self.preedit.is_empty() && self.ed.blocks.len() == 1 && self.ed.blocks[0].kind == "para" && self.ed.blocks[0].content.is_empty() {
+                    f.text(Font::new(fonts::kind(SONG), size), (x + 4.0, y + h * 0.5 + size * 0.36), "在这里写，或在右边告诉 AI 你想写什么", Color::hex(0xa1a1aa), area);
+                }
                 if !self.preedit.is_empty() {
                     let font = Font::new(fonts::kind(SONG), size);
                     let w = f.measure(font, &self.preedit);
                     f.rect(Rect::new(x, y - 1.0, w + 2.0, h + 3.0), WHITE);
-                    f.text(font, (x + 1.0, y + h * 0.5 + size * 0.36), &self.preedit, INK, area);
+                    f.text(font, (x + 1.0, y + h * 0.5 + size * 0.36), &self.preedit, TEXT, area);
                     f.rect(Rect::new(x, y + h, w + 2.0, 1.5), BLUE);
-                    f.rect(Rect::new(x + w + 2.0, y, 1.5, h), INK);
-                } else if self.blink.elapsed().as_millis() / BLINK.as_millis() % 2 == 0 { f.rect(Rect::new(x - 0.5, y, 1.5, h), INK); }
+                    f.rect(Rect::new(x + w + 2.0, y, 1.5, h), TEXT);
+                } else if self.blink.elapsed().as_millis() / BLINK.as_millis() % 2 == 0 { f.rect(Rect::new(x - 0.5, y, 1.5, h), TEXT); }
             }
             let (t, len) = self.thumb();
-            if self.max_scroll().1 > 0.0 { f.rounded(Rect::new(area.x + area.w - 9.0, area.y + t + 2.0, 6.0, len - 4.0), 3.0, INK.alpha(if matches!(self.drag, Some(Drag::Bar(..))) { 0.5 } else { 0.25 })); }
+            if self.max_scroll().1 > 0.0 { f.rounded(Rect::new(area.x + area.w - 9.0, area.y + t + 2.0, 6.0, len - 4.0), 3.0, TEXT.alpha(if matches!(self.drag, Some(Drag::Bar(..))) { 0.5 } else { 0.25 })); }
         });
     }
     fn header(&self, f: &mut Frame<'_>, p: Rect, t: &str, top: bool) {
         if t.is_empty() { return; }
-        let g = &self.ed.attrs.page;
-        let (cjk, latin) = (Font::new(fonts::kind(SONG), 12.0), Font::new(fonts::kind(fonts::index("Times New Roman", false)), 12.0));
+        let (g, z) = (&self.ed.attrs.page, self.zoom);
+        let (cjk, latin) = (Font::new(fonts::kind(SONG), 12.0 * z), Font::new(fonts::kind(fonts::index("Times New Roman", false)), 12.0 * z));
         let parts = split(t);
         let font = |c: bool| if c { cjk } else { latin };
         let w: f32 = parts.iter().map(|(c, s)| f.measure(font(*c), s)).sum();
         let mut x = p.x + (p.w - w) / 2.0;
-        let y = if top { p.y + (g.top as f32 * PX / 2.0 - 8.0).max(10.0) + 13.0 } else { p.y + p.h - (g.bottom as f32 * PX / 2.0 - 8.0).max(10.0) - 5.0 };
+        let y = if top { p.y + ((g.top as f32 * PX / 2.0 - 8.0).max(10.0) + 13.0) * z } else { p.y + p.h - ((g.bottom as f32 * PX / 2.0 - 8.0).max(10.0) + 5.0) * z };
         for (c, s) in parts { f.text(font(c), (x, y), s, Color::hex(0x333333), p); x += f.measure(font(c), s); }
     }
     fn item(&self, f: &mut Frame<'_>, it: &Item, (ox, oy): (f32, f32), area: Rect, (a, b): (&Pos, &Pos), hits: &[(Pos, Pos)]) {
-        let seen = |y: f32, h: f32| oy + y < area.y + area.h && oy + y + h > area.y;
+        let z = self.zoom;
+        let seen = |y: f32, h: f32| oy + y * z < area.y + area.h && oy + (y + h) * z > area.y;
+        let at = |x: f32, y: f32, w: f32, h: f32| Rect::new(ox + x * z, oy + y * z, w * z, h * z);
         match it {
             Item::Line { leaf, line } => {
                 let l = &self.lay.leaves[*leaf];
-                let (n, x, y) = (&l.pb.lines[*line], ox + l.x, oy + l.ys[*line]);
+                let (n, x, y) = (&l.pb.lines[*line], ox + l.x * z, oy + l.ys[*line] * z);
                 if !seen(l.ys[*line], n.h) { return; }
                 let last = line + 1 == l.pb.lines.len();
                 let mut mark = |a: &Pos, b: &Pos, c: Color| {
@@ -537,52 +586,59 @@ impl Page {
                     let more = to == usize::MAX && last && from <= n.end;
                     if s > e || s == e && !more { return; }
                     let (xs, xe) = (n.xs[s - n.start], n.xs[e - n.start]);
-                    f.rect(Rect::new(x + xs, y, xe - xs + if more { 6.0 } else { 0.0 }, n.h), c);
+                    f.rect(Rect::new(x + xs * z, y, (xe - xs + if more { 6.0 } else { 0.0 }) * z, n.h * z), c);
                 };
                 for (p, q) in hits { mark(p, q, Color::hex(0xffe08a)); }
                 if a != b { mark(a, b, BLUE.alpha(0.22)); }
                 self.line(f, n, x, y, area);
             }
-            Item::Raw { pb, line, x, y } => if seen(*y, pb.lines[*line].h) { self.line(f, &pb.lines[*line], ox + x, oy + y, area); },
-            Item::Fill { x, y, w, h, color } => f.rect(Rect::new(ox + x, oy + y, *w, *h), *color),
-            Item::Edge { x, y, w, h, black } => f.rect(Rect::new(ox + x, oy + y, *w, *h), if *black { Color::hex(0) } else { Color::hex(0xe6eaf1) }),
-            Item::Image { x, y, w, h, src } => if seen(*y, *h) { self.image(f, src, Rect::new(ox + x, oy + y, *w, *h), area); },
+            Item::Raw { pb, line, x, y } => if seen(*y, pb.lines[*line].h) { self.line(f, &pb.lines[*line], ox + x * z, oy + y * z, area); },
+            Item::Fill { x, y, w, h, color } => f.rect(at(*x, *y, *w, *h), *color),
+            Item::Edge { x, y, w, h, black } => f.rect(at(*x, *y, *w, *h), if *black { Color::hex(0) } else { Color::hex(0xe4e4e7) }),
+            Item::Image { x, y, w, h, src } => if seen(*y, *h) { self.image(f, src, at(*x, *y, *w, *h), area); },
             Item::Toc { x, y, w, row } => {
                 if !seen(*y, row.h) { return; }
-                let (x, y) = (ox + x, oy + y);
+                let (x, y, w, rh) = (ox + x * z, oy + y * z, w * z, row.h * z);
+                let px = PX * z;
                 let put = |f: &mut Frame<'_>, t: &str, size: f32, x: f32, bold: bool| -> f32 {
                     let mut dx = 0.0;
                     for (c, s) in split(t) {
                         let font = Font::new(fonts::kind(if c { SONG } else { fonts::index("Times New Roman", false) }), size);
                         let font = if bold { font.weight(FontWeight::BOLD) } else { font };
-                        f.text(font, (x + dx, y + row.h / 2.0 + size * 0.36), s, Color::hex(0), area);
+                        f.text(font, (x + dx, y + rh / 2.0 + size * 0.36), s, Color::hex(0), area);
                         dx += f.measure(font, s);
                     }
                     dx
                 };
                 match &row.page {
-                    None => { let n = row.text.chars().count() as f32 * 16.0 * PX; put(f, &row.text, 16.0 * PX, x + (w - n) / 2.0, true); }
+                    None => { let n = row.text.chars().count() as f32 * 16.0 * px; put(f, &row.text, 16.0 * px, x + (w - n) / 2.0, true); }
                     Some(p) => {
-                        let tw = put(f, &row.text, 12.0 * PX, x + row.x, false);
-                        let pw = f.measure(Font::new(fonts::kind(fonts::index("Times New Roman", false)), 12.0 * PX), p);
-                        put(f, p, 12.0 * PX, x + w - pw, false);
-                        let mut d = x + row.x + tw + 6.0;
-                        while d < x + w - pw - 6.0 { f.rect(Rect::new(d, y + row.h / 2.0 + 4.0, 1.4, 1.4), Color::hex(0x555555)); d += 4.5; }
+                        let tw = put(f, &row.text, 12.0 * px, x + row.x * z, false);
+                        let pw = f.measure(Font::new(fonts::kind(fonts::index("Times New Roman", false)), 12.0 * px), p);
+                        put(f, p, 12.0 * px, x + w - pw, false);
+                        let mut d = x + row.x * z + tw + 6.0;
+                        while d < x + w - pw - 6.0 { f.rect(Rect::new(d, y + rh / 2.0 + 4.0, 1.4, 1.4), Color::hex(0x555555)); d += 4.5; }
                     }
                 }
             }
         }
     }
     fn line(&self, f: &mut Frame<'_>, l: &Line, x: f32, y: f32, clip: Rect) {
+        let z = self.zoom;
         for s in &l.segs {
+            let (x, y) = (x + s.x * z, y + l.base * z);
             match &s.g {
                 Glyphs::Text { font, text, color, hl, u, s: strike, dy } => {
-                    if let Some(c) = hl { f.rect(Rect::new(x + s.x, y + l.base - font.size, s.w + 0.5, font.size * 1.25), *c); }
-                    if !text.is_empty() && text != " " { f.text(*font, (x + s.x, y + l.base + dy), text, *color, clip); }
-                    if *u { f.rect(Rect::new(x + s.x, y + l.base + font.size * 0.14, s.w + 0.5, (font.size / 16.0).max(1.0)), *color); }
-                    if *strike { f.rect(Rect::new(x + s.x, y + l.base - font.size * 0.3, s.w + 0.5, 1.0), *color); }
+                    let mut font = *font;
+                    font.size *= z;
+                    font.letter_spacing *= z;
+                    let w = s.w * z + 0.5;
+                    if let Some(c) = hl { f.rect(Rect::new(x, y - font.size, w, font.size * 1.25), *c); }
+                    if !text.is_empty() && text != " " { f.text(font, (x, y + dy * z), text, *color, clip); }
+                    if *u { f.rect(Rect::new(x, y + font.size * 0.14, w, (font.size / 16.0).max(1.0)), *color); }
+                    if *strike { f.rect(Rect::new(x, y - font.size * 0.3, w, 1.0), *color); }
                 }
-                Glyphs::Image { src, w, h } => self.image(f, src, Rect::new(x + s.x, y + l.base - h, *w, *h), clip),
+                Glyphs::Image { src, w, h } => self.image(f, src, Rect::new(x, y - h * z, w * z, h * z), clip),
             }
         }
     }

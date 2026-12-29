@@ -122,9 +122,10 @@ pub struct Sheet {
     fill_to: Option<Cells>,
     clip: Option<Clip>,
     stats: (Option<(Cells, u64)>, String),
-    grab_focus: bool,
+    pub grab_focus: bool,
     rename: Option<(usize, String)>,
     pub err: Option<String>,
+    pub want_ai: bool,
     rev: u64,
     focused: bool,
 }
@@ -141,7 +142,7 @@ impl Sheet {
             merges: vec![], frozen: (0, 0), lines: true, used: (1, 1), cells: HashMap::new(), loaded: None,
             sel: one(1, 1), active: (1, 1), head: (1, 1), scroll: (0.0, 0.0), size: (800.0, 500.0), origin: (0.0, 0.0), views: HashMap::new(),
             edit: None, preedit: String::new(), formula: String::new(), cell_ref: "A1".into(), drag: None, fill_to: None, clip: None,
-            stats: (None, String::new()), grab_focus: true, rename: None, err: None, rev: 0, focused: true,
+            stats: (None, String::new()), grab_focus: true, rename: None, err: None, want_ai: false, rev: 0, focused: true,
         }
     }
     pub fn name(&self) -> String { self.names.get(self.sheet as usize).map(|n| n.0.clone()).unwrap_or_default() }
@@ -407,12 +408,12 @@ impl Sheet {
         gap(ui);
         let sizes: Vec<(i64, String)> = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48].into_iter().chain([st.sz]).collect::<std::collections::BTreeSet<_>>().into_iter().map(|n| (n, n.to_string())).collect();
         let mut sz = st.sz;
-        if ui.select(&mut sz, &sizes).w(72).aria_label("字号").changed() { self.format(json!({"font_size": sz})); }
+        if ui.select(&mut sz, &sizes).small().w(72).aria_label("字号").changed() { self.format(json!({"font_size": sz})); }
         for (icon, tip, key, on) in [(IconName::Bold, "加粗", "bold", st.b), (IconName::Italic, "倾斜", "italic", st.i), (IconName::Underline, "下划线", "underline", st.u)] {
             if tool(ui, icon, tip, on).clicked() { self.format(json!({key: !on})); }
         }
-        if let Some(c) = colors(ui, "字", st.fc, "文字颜色") { self.format(json!({"font_color": c})); }
-        if let Some(c) = colors(ui, "填充", st.bg, "填充颜色") { self.format(json!({"fill_color": c})); }
+        if let Some(c) = colors(ui, IconName::Font, st.fc, "文字颜色") { self.format(json!({"font_color": c})); }
+        if let Some(c) = colors(ui, IconName::Droplet, Some(st.bg.unwrap_or(LINE_2)), "填充颜色") { self.format(json!({"fill_color": c})); }
         gap(ui);
         for (icon, tip, key) in [(IconName::AlignLeft, "左对齐", "left"), (IconName::AlignCenter, "居中", "center"), (IconName::AlignRight, "右对齐", "right")] {
             let on = st.ha == key;
@@ -432,7 +433,7 @@ impl Sheet {
         let mut nf = st.nf.clone();
         let mut fmts: Vec<(String, &str)> = [("general", "常规"), ("0", "整数"), ("0.00", "两位小数"), ("#,##0.00", "千分位"), ("¥#,##0.00", "人民币"), ("0%", "百分比"), ("0.0%", "百分比 0.0"), ("yyyy-mm-dd", "日期"), ("@", "文本")].map(|(a, b)| (a.to_string(), b)).to_vec();
         if !fmts.iter().any(|f| f.0 == nf) { fmts.push((nf.clone(), "自定义")); }
-        if ui.select(&mut nf, &fmts).w(108).aria_label("数字格式").changed() { self.format(json!({"number_format": nf})); }
+        if ui.select(&mut nf, &fmts).small().w(108).aria_label("数字格式").changed() { self.format(json!({"number_format": nf})); }
         if tool(ui, IconName::ArrowUp, "升序：按光标所在的列", false).clicked() { self.sort(false); }
         if tool(ui, IconName::ArrowDown, "降序：按光标所在的列", false).clicked() { self.sort(true); }
         let (r, c) = self.active;
@@ -688,6 +689,8 @@ impl Sheet {
     fn menu(&mut self, ui: &mut Ui<'_>, area: &Response) {
         ui.context_menu(area).children(|ui| {
             let s = self.sel;
+            if ui.menu_item("让 AI 改这里…").clicked() { self.want_ai = true; }
+            ui.menu_separator();
             for (t, cut) in [("剪切", true), ("复制", false)] {
                 if ui.menu_item(t).clicked() && let Some(t) = self.copy(cut) { ui.copy_text(t); }
             }
@@ -735,7 +738,7 @@ impl Sheet {
                     let mut tab = None;
                     ui.column().items_center().children(|ui| {
                         tab = Some(ui.button(name).ghost().small().response());
-                        if on || color.is_some() { ui.row().w_fill().h(2).rounded(1).bg(if on { GREEN } else { color.unwrap_or(LINE) }).children(|_| {}); }
+                        if on || color.is_some() { ui.row().w_fill().h(2).rounded(1).bg(if on { BLUE } else { color.unwrap_or(LINE) }).children(|_| {}); }
                     });
                     let Some(tab) = tab else { return };
                     if tab.double_clicked() { self.rename = Some((i, name.clone())); }
@@ -821,8 +824,8 @@ impl Sheet {
                 }
             }
         }
-        if fr > 0 { f.rect(at(Rect::new(HEAD_W, fy - 1.0, area.w, 1.0)), Color::hex(0x9aa7b8)); }
-        if fc > 0 { f.rect(at(Rect::new(fx - 1.0, HEAD_H, 1.0, area.h)), Color::hex(0x9aa7b8)); }
+        if fr > 0 { f.rect(at(Rect::new(HEAD_W, fy - 1.0, area.w, 1.0)), Color::hex(0xc4c4cc)); }
+        if fc > 0 { f.rect(at(Rect::new(fx - 1.0, HEAD_H, 1.0, area.h)), Color::hex(0xc4c4cc)); }
         self.heads(f, area, &rows, &cols);
         self.bars(f, area);
         f.within(at(Rect::new(HEAD_W, HEAD_H, area.w - HEAD_W, area.h - HEAD_H)), |f| self.paint_edit(f, area));
@@ -922,7 +925,7 @@ impl Sheet {
         let a = at(self.box_of(self.active));
         if self.sel.r1 != self.sel.r2 || self.sel.c1 != self.sel.c2 {
             // 活动单元格不盖颜色
-            let c = GREEN.alpha(0.09);
+            let c = BLUE.alpha(0.09);
             let (r, d) = (b.x + b.w - 1.0, b.y + b.h - 1.0);
             f.rect(Rect::new(b.x, b.y, b.w - 1.0, a.y - b.y), c);
             f.rect(Rect::new(b.x, a.y + a.h - 1.0, b.w - 1.0, d - a.y - a.h + 1.0), c);
@@ -930,12 +933,12 @@ impl Sheet {
             f.rect(Rect::new(a.x + a.w - 1.0, a.y, r - a.x - a.w + 1.0, a.h - 1.0), c);
         }
         if let Some(c) = self.clip.as_ref().filter(|c| c.sheet == self.name()) { ring(f, at(self.box_span(c.area)), 1.0, BLUE); }
-        if let Some(t) = self.fill_to { ring(f, at(self.box_span(t)), 1.0, GREEN); }
+        if let Some(t) = self.fill_to { ring(f, at(self.box_span(t)), 1.0, BLUE); }
         if self.edit.is_none() {
-            ring(f, b, 2.0, if self.focused { GREEN } else { Color::hex(0x8fb5a3) });
+            ring(f, b, 2.0, if self.focused { BLUE } else { Color::hex(0xc4c4cc) });
             if self.sel.r2 < MAX_ROW && self.sel.c2 < MAX_COL {
                 f.rect(Rect::new(b.x + b.w - 5.0, b.y + b.h - 5.0, 8.0, 8.0), WHITE);
-                f.rect(Rect::new(b.x + b.w - 4.0, b.y + b.h - 4.0, 6.0, 6.0), GREEN);
+                f.rect(Rect::new(b.x + b.w - 4.0, b.y + b.h - 4.0, 6.0, 6.0), BLUE);
             }
         }
         if let Some(Edit { point: Some((_, from)), .. }) = &self.edit { ring(f, at(self.box_of(*from)), 1.0, BLUE); }
@@ -952,11 +955,11 @@ impl Sheet {
                 let (x, w) = (self.x_of(c), self.cols.size(c));
                 if w == 0.0 { continue; }
                 let on = (s.c1..=s.c2).contains(&c);
-                if on { f.rect_clipped(at(x, 0.0, w - 1.0, HEAD_H), 0.0, GREEN.alpha(0.12), clip); }
+                if on { f.rect_clipped(at(x, 0.0, w - 1.0, HEAD_H), 0.0, BLUE.alpha(0.12), clip); }
                 f.rect_clipped(at(x + w - 1.0, 5.0, 1.0, HEAD_H - 10.0), 0.0, LINE, clip);
                 let t = col_name(c);
                 let tw = f.measure(font, &t);
-                f.text(font, (area.x + x + (w - tw) / 2.0, area.y + 16.5), &t, if on { GREEN } else { MUTED }, clip);
+                f.text(font, (area.x + x + (w - tw) / 2.0, area.y + 16.5), &t, if on { BLUE } else { MUTED }, clip);
             }
         }
         for (rs, y1, y2) in rows {
@@ -965,10 +968,10 @@ impl Sheet {
                 let (y, h) = (self.y_of(r), self.rows.size(r));
                 if h == 0.0 { continue; }
                 let on = (s.r1..=s.r2).contains(&r);
-                if on { f.rect_clipped(at(0.0, y, HEAD_W, h - 1.0), 0.0, GREEN.alpha(0.12), clip); }
+                if on { f.rect_clipped(at(0.0, y, HEAD_W, h - 1.0), 0.0, BLUE.alpha(0.12), clip); }
                 let t = r.to_string();
                 let tw = f.measure(font, &t);
-                f.text(font, (area.x + (HEAD_W - tw) / 2.0, area.y + y + h / 2.0 + 4.0), &t, if on { GREEN } else { MUTED }, clip);
+                f.text(font, (area.x + (HEAD_W - tw) / 2.0, area.y + y + h / 2.0 + 4.0), &t, if on { BLUE } else { MUTED }, clip);
             }
         }
         f.rect(at(0.0, 0.0, HEAD_W, HEAD_H), BG);
@@ -980,7 +983,7 @@ impl Sheet {
             let ((p, len), _) = self.thumb(v);
             let on = matches!((self.drag, v), (Some(Drag::V(..)), true) | (Some(Drag::H(..)), false));
             let r = if v { Rect::new(area.x + area.w - BAR + 3.0, area.y + p, 6.0, len) } else { Rect::new(area.x + p, area.y + area.h - BAR + 3.0, len, 6.0) };
-            f.rounded(r, 3.0, INK.alpha(if on { 0.5 } else { 0.22 }));
+            f.rounded(r, 3.0, TEXT.alpha(if on { 0.5 } else { 0.22 }));
         }
     }
     fn paint_edit(&self, f: &mut Frame<'_>, area: Rect) {
@@ -995,8 +998,8 @@ impl Sheet {
         let wide = lines.iter().map(|l| f.measure(font, l)).fold(0.0, f32::max) + 14.0;
         let lh = st.px * 1.3;
         let r = Rect::new(area.x + b.x - 1.0, area.y + b.y - 1.0, wide.max(b.w + 1.0), (lh * lines.len() as f32 + 4.0).max(b.h + 1.0));
-        f.shadow(r, 2.0, 12.0, 3.0, INK.alpha(0.22), None);
-        f.rect(Rect::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), GREEN);
+        f.shadow(r, 2.0, 12.0, 3.0, TEXT.alpha(0.22), None);
+        f.rect(Rect::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), BLUE);
         f.rect(Rect::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0), WHITE);
         let top = if lines.len() == 1 { r.y + (r.h - lh) / 2.0 } else { r.y + 2.0 };
         let mut from = 0;
@@ -1010,7 +1013,7 @@ impl Sheet {
             f.text(font, (x, y + lh * 0.5 + st.px * 0.36), l, st.fc.unwrap_or(TEXT), f.bounds());
             if (from..=from + l.len()).contains(&caret) {
                 let cx = x + f.measure(font, &l[..caret - from]);
-                f.rect(Rect::new(cx, y + 1.0, 1.5, lh - 2.0), INK);
+                f.rect(Rect::new(cx, y + 1.0, 1.5, lh - 2.0), TEXT);
                 if !self.preedit.is_empty() {
                     let a = f.measure(font, &l[..(caret - from).saturating_sub(self.preedit.len())]);
                     f.rect(Rect::new(x + a, y + lh - 2.0, cx - x - a, 1.0), BLUE);

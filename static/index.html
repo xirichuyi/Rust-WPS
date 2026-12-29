@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rust WPS</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='5' fill='%2317263c'/><path d='M6 6h12v12H6z' fill='none' stroke='white' stroke-width='1.6'/><circle cx='12' cy='12' r='2.6' fill='%23e2563d'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='5' fill='%232563eb'/><path d='M6 6h12v12H6z' fill='none' stroke='white' stroke-width='1.6'/><path d='M9 10h6M9 14h4' stroke='white' stroke-width='1.6'/></svg>">
 <link rel="stylesheet" href="/style.css">
 <style id="word-css"></style>
 <style id="print-css" media="print"></style>
@@ -12,30 +12,34 @@
 <body>
 
 <main id="home" hidden>
-  <div class="home-top"><div class="inner">
-    <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z"/><circle cx="12" cy="12" r="2.8"/></svg>Rust WPS</div>
-    <h1>我的文件</h1>
+  <nav id="kinds" aria-label="文件分类">
+    <button data-kind="all" aria-current="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.500 1.500h5l3 3v7h-8zM3 4.500v10h7.500"/></svg>全部文件<i></i></button>
+    <button data-kind="word"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9zM6 8h4M6 11h4"/></svg>文档<i></i></button>
+    <button data-kind="sheet"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h11v11h-11zM2.5 6h11M2.5 9.75h11M8 2.5v11"/></svg>表格<i></i></button>
+  </nav>
+  <div class="scroll"><div class="inner">
+    <div class="tiles">
+      <button id="btn-new-word"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9zM6 8h4M6 11h4"/></svg><span><b>新建文档</b><small>论文、报告、通知</small></span></button>
+      <button id="btn-new"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h11v11h-11zM2.5 6h11M2.5 9.75h11M8 2.5v11"/></svg><span><b>新建表格</b><small>数据、公式、统计</small></span></button>
+      <button id="btn-tpl"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 2.5 7 9M9.500 4.500l2 2M7 9c-2.500 0-2 3.500-5 4 3 1 6.500.500 6.500-2.500z"/></svg><span><b>套用模板</b><small>论文改成学校格式</small></span></button>
+      <button id="btn-upload"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5v-9h4l1.5 2H13v2M2 12.5l2-5h10.5l-2 5z"/></svg><span><b>打开文件</b><small>也可以拖进来</small></span></button>
+      <input id="file-input" type="file" accept=".docx,.xlsx,.csv,.txt" multiple hidden>
+      <input id="paper-input" type="file" accept=".docx" hidden>
+    </div>
+    <div class="home-top"><h1>全部文件</h1><input id="search" type="search" placeholder="搜索文件名" aria-label="搜索文件名"></div>
+    <div id="files"></div>
   </div></div>
-  <div class="inner">
-  <div class="tiles">
-    <button id="btn-new-word" class="tile"><svg viewBox="0 0 48 60" aria-hidden="true"><path class="sheet" d="M.5.5h47v59H.5z"/><path class="strong" d="M14 12h20"/><path d="M8 22h32M8 28h32M8 34h32M8 40h32M8 46h18"/></svg><span><b>新建文档</b><small>论文、报告、公文</small></span></button>
-    <button id="btn-new" class="tile"><svg viewBox="0 0 48 60" aria-hidden="true"><path class="sheet" d="M.5.5h47v59H.5z"/><path class="fill" d="M1 10h46v9H1z"/><path d="M1 10h46M1 19h46M1 28h46M1 37h46M1 46h46M16.5 10v36M32 10v36"/></svg><span><b>新建表格</b><small>数据、公式、统计</small></span></button>
-    <button id="btn-upload" class="tile"><svg viewBox="0 0 48 60" aria-hidden="true"><path class="sheet dash" d="M.5.5h47v59H.5z"/><path class="strong" d="M24 40V21M16.5 28 24 20.5 31.5 28"/></svg><span><b>打开本地文件</b><small>也可以直接拖进来</small></span></button>
-    <input id="file-input" type="file" accept=".docx,.xlsx,.csv,.txt" multiple hidden>
-  </div>
-  <div id="files"></div>
-  </div>
 </main>
 
 <div id="editor" hidden>
   <header>
-    <button id="btn-home" class="icon" title="返回文件列表" aria-label="返回文件列表"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
+    <button id="btn-home" class="ghost" title="返回文件列表"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.500 7.500 8 2.500l5.500 5v6h-4v-4h-3v4h-4z"/></svg>首页</button><i class="bar"></i>
     <input id="doc-name" aria-label="文件名" spellcheck="false">
     <span id="save-state"></span>
     <span class="grow"></span>
     <button id="btn-save" class="ghost" title="保存 (Ctrl+S)">保存</button>
     <button id="btn-export" class="ghost" aria-haspopup="true">下载</button>
-    <button id="btn-ai" class="ghost" aria-pressed="true"><i class="dot"></i>AI 助手</button>
+    <button id="btn-ai" title="让 AI 来改 (Ctrl+K)" class="ghost" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l1.500 4.500L14 8l-4.500 1.500L8 14l-1.500-4.500L2 8l4.500-1.500z"/></svg>AI</button>
   </header>
 
   <div id="toolbar" class="toolbar for-sheet" role="toolbar" aria-label="格式">
