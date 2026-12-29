@@ -30,7 +30,7 @@ export const guard = f => async (...a) => { try { return await f(...a); } catch 
 const popup = $('#popup');
 let refocus = () => {};
 export const onRefocus = f => { refocus = f; };
-export function closePopup() { popup.hidden = true; }
+export function closePopup() { popup.hidden = true; popup.style.width = ''; }
 export function openPopup(cls, x, y) {
   popup.className = cls; popup.hidden = false;
   popup.style.left = Math.max(4, Math.min(x, innerWidth - popup.offsetWidth - 8)) + 'px';
@@ -49,15 +49,15 @@ export function popupMenu(anchor, items, at) {
   if (!at && b.bottom + 4 + popup.offsetHeight > innerHeight) popup.style.top = Math.max(4, b.top - popup.offsetHeight - 8) + 'px';
 }
 export function palette(anchor, pick) {
-  const rows = [
-    ['#000000', '#404040', '#7F7F7F', '#BFBFBF', '#D9D9D9', '#F2F2F2', '#FFFFFF', '#5C4033'],
-    ['#C00000', '#E36C0A', '#BF9000', '#38761D', '#0B7A75', '#1F4E79', '#351C75', '#741B47'],
-    ['#FF0000', '#FF9900', '#FFD966', '#6AA84F', '#45B8AC', '#3D85C6', '#674EA7', '#C27BA0'],
-    ['#F4CCCC', '#FCE5CD', '#FFF2CC', '#D9EAD3', '#D0F0EC', '#DDEBF7', '#D9D2E9', '#EAD1DC'],
-  ];
-  const none = el('button', { className: 'none', textContent: '自动 / 无' });
+  // 上面一行是主色，往下由浅到深；最后一行是标准色。和客户端用同一套颜色
+  const base = [0x000000, 0x44546a, 0x2b50d8, 0x0b7a4b, 0xc00000, 0xed7d31, 0xffc000, 0x00a3a3, 0x7030a0, 0xd6336c], grey = [0x000000, 0xffffff, 0xd9d9d9, 0xa6a6a6, 0x595959];
+  const hex = n => '#' + n.toString(16).padStart(6, '0').toUpperCase();
+  const shade = (c, k) => [16, 8, 0].reduce((o, s) => { const v = c >> s & 255; return o | Math.round(k >= 0 ? v + (255 - v) * k : v * (1 + k)) << s; }, 0);
+  const rows = [0, .85, .65, .4, -.3].map((k, r) => base.map((c, i) => hex(i ? shade(c, k) : grey[r])));
+  rows.push(['#C00000', '#FF0000', '#FFC000', '#FFFF00', '#92D050', '#00B050', '#00B0F0', '#0070C0', '#002060', '#7030A0']);
+  const none = el('button', { className: 'none', textContent: '自动' });
   none.onclick = () => { closePopup(); pick(''); };
-  popup.replaceChildren(...rows.flat().map(c => { const b = el('button', { title: c, ariaLabel: c }); b.style.background = c; b.onclick = () => { closePopup(); pick(c); }; return b; }), none);
+  popup.replaceChildren(none, ...rows.flat().map(c => { const b = el('button', { title: c, ariaLabel: c }); b.style.background = c; b.onclick = () => { closePopup(); pick(c); }; return b; }));
   const b = anchor.getBoundingClientRect();
   openPopup('colors', b.left, b.bottom + 4);
 }

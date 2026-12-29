@@ -99,12 +99,14 @@ ant auth login   # 或设置 ANTHROPIC_API_KEY。ant 命令行：https://platfor
 | `src/store.rs` | 文件读写 |
 | `desktop/src/layout.rs` | 客户端的文档排版：分行、表格、分页 |
 | `desktop/src/edit.rs` | 客户端的文档编辑：光标、选区、撤销、修改命令 |
+| `desktop/src/kit.rs` | 自己做的办公控件：样式和字体预览、表格格子、边框、页边距、条件格式、色板 |
 | `desktop/src/doc.rs`、`sheet.rs`、`app.rs` | 客户端的文档界面、表格界面、首页和 AI 对话 |
 | `desktop/src/thumbs.rs`、`look.rs` | 首页缩略图、配色 |
 | `src/main.rs` | 网页版的 HTTP 接口 |
 | `static/grid.js` | 画布网格 |
 | `static/app.js` | 首页、表格编辑、AI 对话 |
 | `static/thumbs.js` | 首页缩略图 |
+| `static/kit.js` | 网页版的同一套面板 |
 | `static/word.js`、`word-schema.js` | 文档编辑器：分页、工具栏、样式渲染 |
 | `static/vendor/prosemirror.js` | [ProseMirror](https://prosemirror.net) 编辑内核，打包方法见同目录 `LICENSE.txt` |
 | `vendor/ironcalc_base` | 打过补丁的 [IronCalc](https://github.com/ironcalc/ironcalc) 计算引擎，见其中的 `PATCH.md` |

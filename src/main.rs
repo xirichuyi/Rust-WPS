@@ -123,6 +123,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/app.js", asset("text/javascript; charset=utf-8", include_str!("../static/app.js")))
         .route("/grid.js", asset("text/javascript; charset=utf-8", include_str!("../static/grid.js")))
         .route("/thumbs.js", asset("text/javascript; charset=utf-8", include_str!("../static/thumbs.js")))
+        .route("/kit.js", asset("text/javascript; charset=utf-8", include_str!("../static/kit.js")))
         .route("/ui.js", asset("text/javascript; charset=utf-8", include_str!("../static/ui.js")))
         .route("/word.js", asset("text/javascript; charset=utf-8", include_str!("../static/word.js")))
         .route("/word-schema.js", asset("text/javascript; charset=utf-8", include_str!("../static/word-schema.js")))

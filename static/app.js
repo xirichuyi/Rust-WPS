@@ -1,5 +1,6 @@
 import { Grid, MAX_ROW, MAX_COL, colName, cellName, rangeName, parseRange } from '/grid.js';
 import { $, el, tz, toast, api, guard, closePopup, popupMenu, palette, onRefocus } from '/ui.js';
+import { panel, tiles, rows, caption, note, button, upgrade, borderArt, frozenArt, ruleArt } from '/kit.js';
 import { word } from '/word.js';
 import { thumb } from '/thumbs.js';
 
@@ -503,6 +504,34 @@ function sort(descending) {
   const has_header = top.length > 0 && top.every(k => k === 't') && (single || next.some(k => k !== 't'));
   run({ op: 'sort', range: rangeName(area), by: colName(a.c), descending, has_header });
 }
+let lastLimit = '60';
+const FUNCTIONS = [['IF', '按条件给两种结果'], ['SUMIF', '只加符合条件的'], ['COUNTIF', '数符合条件的有几个'], ['VLOOKUP', '到另一张表里查'], ['ROUND', '四舍五入'], ['RANK', '排第几名'], ['TODAY', '今天的日期'], ['LEFT', '取前几个字'], ['CONCATENATE', '把几段文字连起来']];
+/** 自动计算：选了多个格子就算这些，写在下面（只选一行时写在右边）；一个格子就算上面或左边连着的数 */
+const total = guard(async f => {
+  const s = { ...grid.sel }, [ur, uc] = S.meta.used, one = s.r1 === s.r2 && s.c1 === s.c2, sheet = sheetName(), ops = [];
+  const count = async r => (await api('GET', `${base()}/stats?sheet=${S.sheet}&range=${rangeName(r)}`)).numbers;
+  const put = (r, c, range) => ops.push({ op: 'set_cells', sheet, start: cellName(r, c), values: [[`=${f}(${rangeName(range)})`]] });
+  if (one) {
+    // 连着的数有多长：先翻倍试到不成立，再折半找到头
+    const reach = async at => {
+      const ok = async n => { const r = at(n); return !!r && await count(r) === n; };
+      let lo = 0, hi = 1; while (await ok(hi)) { lo = hi; hi *= 2; }
+      while (hi - lo > 1) { const m = lo + hi >> 1; if (await ok(m)) lo = m; else hi = m; }
+      return lo;
+    };
+    const { r, c } = grid.active, up = await reach(n => r - n < 1 ? null : { r1: r - n, c1: c, r2: r - 1, c2: c }), left = up ? 0 : await reach(n => c - n < 1 ? null : { r1: r, c1: c - n, r2: r, c2: c - 1 });
+    if (up) put(r, c, { r1: r - up, c1: c, r2: r - 1, c2: c }); else if (left) put(r, c, { r1: r, c1: c - left, r2: r, c2: c - 1 });
+  } else {
+    if (s.r2 === MAX_ROW) s.r2 = ur; if (s.c2 === MAX_COL) s.c2 = uc;
+    if (s.r1 === s.r2) { if (await count(s)) put(s.r1, s.c2 + 1, s); }
+    else if (s.c2 - s.c1 < 60) { for (let c = s.c1; c <= s.c2; c++) { const r = { ...s, c1: c, c2: c }; if (await count(r)) put(s.r2 + 1, c, r); } }
+    else return toast('一次最多算 60 列');
+  }
+  if (!ops.length) return toast('先选中要算的数字');
+  const at = parseRange(ops[0].start), full = !one && ops.find(o => { const p = parseRange(o.start); return grid.cell(p.r1, p.c1)?.content; });
+  if (full) return toast(`${full.start} 里已经有内容，先清空或者选别的地方`);
+  if (await run(...ops)) grid.selectRange(at);
+});
 const act = {
   undo: () => send('/undo'), redo: () => send('/redo'),
   merge() {
@@ -511,11 +540,31 @@ const act = {
     run({ op: on ? 'unmerge' : 'merge', range: rangeName(s) });
   },
   'sort-asc': () => sort(false), 'sort-desc': () => sort(true),
-  freeze() {
-    const [r, c] = grid.frozen, a = grid.active;
-    if (r || c) return run({ op: 'freeze', rows: 0, columns: 0 });
-    if (a.r === 1 && a.c === 1) return run({ op: 'freeze', rows: 1, columns: 0 });
-    run({ op: 'freeze', rows: a.r - 1, columns: a.c - 1 });
+  freeze(b) {
+    const [r, c] = grid.frozen, a = grid.active, f = (rows, columns) => () => run({ op: 'freeze', rows, columns }), on = (y, x) => r === y && c === x;
+    panel(b, 316, done => [caption('滚动时哪些行列不动'), tiles(4, [
+      ['不冻结', frozenArt(0, 0), done(f(0, 0)), on(0, 0)], ['首行', frozenArt(1, 0), done(f(1, 0)), on(1, 0)], ['首列', frozenArt(0, 1), done(f(0, 1)), on(0, 1)],
+      ['到光标处', frozenArt(2, 2), done(f(a.r - 1, a.c - 1)), false]])]);
+  },
+  rules(b) {
+    const range = rangeName(grid.sel), add = rule => run({ op: 'conditional_format', range, rule });
+    const red = { fill_color: '#FFC7CE', font_color: '#9C0006' }, green = { fill_color: '#C6EFCE', font_color: '#006100' }, yellow = { fill_color: '#FFEB9C', font_color: '#7F6000' };
+    const num = el('input', { type: 'number', value: lastLimit, step: 'any', ariaLabel: '比较的数' });
+    const cmp = (compare, style) => () => { if (num.value === '') return toast('先填一个数'); lastLimit = num.value; closePopup(); add({ kind: 'compare', compare, value: num.value, style }); };
+    panel(b, 316, done => [caption('按数值自动上色'), tiles(3, [
+      ['数据条', ruleArt([[.4, '#9ad8a8'], [.9, '#9ad8a8'], [.6, '#9ad8a8'], [.25, '#9ad8a8']]), done(() => add({ kind: 'data_bar', color: '#63BE7B' }))],
+      ['红黄绿', ruleArt([[1, '#8fd0a0'], [1, '#ffeb84'], [1, '#fbb48a'], [1, '#f98f90']]), done(() => add({ kind: 'color_scale', colors: ['#F8696B', '#FFEB84', '#63BE7B'] }))],
+      ['深浅色', ruleArt([[1, '#7cc992'], [1, '#a9dcb8'], [1, '#d3eedb'], [1, '#f0f9f3']]), done(() => add({ kind: 'color_scale', colors: ['#FFFFFF', '#63BE7B'] }))],
+      ['高于平均', ruleArt([[1, '#c6efce'], [0], [1, '#c6efce'], [0]]), done(() => add({ kind: 'above_average', style: green }))],
+      ['低于平均', ruleArt([[0], [1, '#ffc7ce'], [0], [1, '#ffc7ce']]), done(() => add({ kind: 'below_average', style: red }))],
+      ['重复的值', ruleArt([[1, '#ffeb9c'], [0], [1, '#ffeb9c'], [0]]), done(() => add({ kind: 'duplicates', style: yellow }))]]),
+      note(num, button('以上标绿', cmp('greater_or_equal', green)), button('以下标红', cmp('less', red))),
+      button('去掉选中区域的条件格式', done(() => run({ op: 'clear_conditional_formats', range })), 'quiet')]);
+  },
+  sum(b) {
+    panel(b, 312, done => [caption('算选中的数，结果写在旁边'),
+      note(...[['求和', 'SUM'], ['平均', 'AVERAGE'], ['计数', 'COUNT'], ['最大', 'MAX'], ['最小', 'MIN']].map(([t, f]) => button(t, done(() => total(f))))),
+      caption('常用函数'), rows(FUNCTIONS.map(([f, d]) => [f, d, done(() => { editor.focus({ preventScroll: true }); startEdit(`=${f}(`); if (!editing) return; formula.value = editor.value = `=${f}(`; editor.setSelectionRange(99, 99); placeEditor(); })]))]);
   },
 };
 // 点工具栏前先提交正在编辑的内容，并且不抢走焦点
@@ -524,14 +573,16 @@ $('#toolbar').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
   const { do: d, toggle: t, align, pop } = b.dataset;
-  if (d) act[d]();
+  if (d) act[d](b);
   if (t) toggle(t);
   if (align) format({ align: current().ha === align ? 'general' : align });
   if (pop === 'border') {
-    const r = [rangeName(grid.sel)], f = (kind, line) => () => run({ op: 'border', ranges: r, kind, line });
-    popupMenu(b, [['全部框线', f('all', 'thin')], ['外框', f('outer', 'thin')], ['粗外框', f('outer', 'medium')], ['上框线', f('top', 'thin')], ['下框线', f('bottom', 'thin')], ['无框线', f('none', 'thin')]]);
+    const r = [rangeName(grid.sel)], f = (kind, line = 'thin') => () => run({ op: 'border', ranges: r, kind, line });
+    panel(b, 316, done => [tiles(4, [['全部框线', '111111', 'all'], ['外框', '111100', 'outer'], ['内部', '000011', 'inner'], ['无框线', '000000', 'none'], ['上框线', '100000', 'top'], ['下框线', '010000', 'bottom'], ['左框线', '001000', 'left'], ['右框线', '000100', 'right']].map(([t, on, k]) => [t, borderArt(on), done(f(k))])),
+      button('粗外框', done(f('outer', 'medium')))]);
   } else if (pop) palette(b, c => format({ [pop]: c }));
 });
+upgrade($('#num-fmt'), sel => { if (editing) commit(); panel(sel, 270, done => [rows([...sel.options].filter(o => !o.hidden).map(o => [...o.textContent.split(' '), o.value]).map(([t, eg, v]) => [t, v === undefined ? '1234.5' : eg, done(() => format({ number_format: v ?? eg })), sel.value === (v ?? eg)]))]); });
 $('#num-fmt').onchange = e => { format({ number_format: e.target.value }); editor.focus({ preventScroll: true }); };
 $('#font-size').onchange = e => { format({ font_size: +e.target.value }); editor.focus({ preventScroll: true }); };
 

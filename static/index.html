@@ -82,7 +82,10 @@
     <i></i>
     <button class="icon" data-do="sort-asc" title="按当前列升序" aria-label="升序"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 13V3M2 5l2-2 2 2M9 4h2M9 8h3.5M9 12h5"/></svg></button>
     <button class="icon" data-do="sort-desc" title="按当前列降序" aria-label="降序"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v10M2 11l2 2 2-2M9 4h5M9 8h3.5M9 12h2"/></svg></button>
-    <button data-do="freeze" title="冻结当前单元格上方的行和左侧的列，再点一次取消">冻结</button>
+    <i></i>
+    <button class="icon" data-do="rules" title="条件格式：按数值自动上色" aria-label="条件格式"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.500h11v11h-11z"/><path d="M5 5.500h5M5 8h2.500M5 10.500h6" stroke-width="1.8"/></svg></button>
+    <button class="icon" data-do="freeze" title="冻结：滚动时表头不动" aria-label="冻结"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.500h11v11h-11zM2.500 6h11M6.500 2.500v11"/><path d="M2.500 6h11" stroke-width="2.200"/></svg></button>
+    <button data-do="sum" title="自动计算和常用函数"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12 4.500V3H4l4 5-4 5h8v-1.500"/></svg>求和</button>
   </div>
 
   <div id="word-bar" class="toolbar for-word" role="toolbar" aria-label="文档格式">
@@ -160,6 +163,12 @@
   </div>
 </div>
 
+<div id="bubble" role="toolbar" aria-label="选中文字的格式" hidden>
+  <button data-b="ai"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l1.500 4.500L14 8l-4.500 1.500L8 14l-1.500-4.500L2 8l4.500-1.500z"/></svg>让 AI 改</button><i></i>
+  <button class="icon" data-b="b" aria-label="加粗" title="加粗"><b>B</b></button><button class="icon" data-b="i" aria-label="斜体" title="斜体"><em>I</em></button><button class="icon" data-b="u" aria-label="下划线" title="下划线"><u>U</u></button>
+  <button class="icon" data-b="less" aria-label="字小一点" title="字小一点">A−</button><button class="icon" data-b="more" aria-label="字大一点" title="字大一点">A+</button>
+  <button class="icon" data-b="hl" aria-label="标黄" title="标黄"><span class="swatch-h">A</span></button>
+</div>
 <div id="popup" hidden></div>
 <div id="toast" role="status" hidden></div>
 <script type="module" src="/app.js"></script>

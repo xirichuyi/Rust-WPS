@@ -140,6 +140,8 @@ fn word_flow() {
     // 鼠标：拖选、双击、三击、点到别处
     let (a, b) = { let p = t.app.page(); (p.spot(&[1], 0), p.spot(&[1], 4)) };
     t.drag_at(a, b); settle(&mut t); assert_eq!(t.app.page().ed.text(), "正文第一"); shot(&mut t, "word-select");
+    // 浮动条盖住了标题，鼠标走开它就收起来，标题又能点
+    assert!(t.find(cpui_test::Role::Button, "标黄").is_some()); t.move_to((b.0 + 300.0, b.1 + 200.0)); settle(&mut t); assert!(t.find(cpui_test::Role::Button, "标黄").is_none());
     let c = t.app.page().spot(&[0], 2); for _ in 0..3 { t.click_at((c.0 + 3.0, c.1)); } settle(&mut t); assert_eq!(t.app.page().ed.text(), "第一章 绪论");
     // 上下键在行之间走，跨进表格
     let c = t.app.page().spot(&[4], 1); t.click_at(c); t.key(Key::Down); settle(&mut t); assert_eq!(t.app.page().ed.head.path, [5, 0, 0, 0]);
@@ -360,4 +362,56 @@ fn zoom_hits() {
         }
         if z == 1.5 { shot(&mut t, "zoom"); }
     }
+}
+
+/// 工具栏的面板：每个都点开、截图、点一个选项，看文档真的变了
+#[test]
+fn word_panels() {
+    use cpui_test::Role::Button;
+    let mut t = app("wpanels", 1240.0, 820.0);
+    t.app.new_file("word").unwrap(); settle(&mut t); t.type_text("第一章 绪论"); settle(&mut t);
+    shot(&mut t, "bar-word");
+    t.click(Button, "段落样式"); shot(&mut t, "p-style"); t.click(Button, "样式 标题 1"); settle(&mut t);
+    assert!(t.app.page().ed.blocks[0].str("style").is_some());
+    t.click(Button, "字体"); shot(&mut t, "p-font"); t.key(Key::Escape); settle(&mut t);
+    // 调完一项面板还开着，可以接着调；关掉以后能继续打字
+    t.click(Button, "段落"); shot(&mut t, "p-para"); t.click(Button, "1.5 倍"); settle(&mut t); t.click(Button, "2 倍"); settle(&mut t);
+    assert_eq!(t.app.page().ed.current().0.line, Some(2.0)); t.key(Key::Escape); settle(&mut t);
+    t.type_text("续"); settle(&mut t); assert_eq!(t.app.page().ed.blocks[0].plain(), "第一章 绪论续");
+    t.key(Key::Enter); t.type_text("正文文字"); settle(&mut t);
+    // 浮动工具条：鼠标选中才有
+    let (a, b) = { let p = t.app.page(); (p.spot(&[1], 0), p.spot(&[1], 2)) };
+    t.drag_at(a, b); settle(&mut t); shot(&mut t, "p-bubble"); t.click(Button, "标黄"); settle(&mut t);
+    assert!(t.app.page().ed.current().1.hl.is_some()); assert_eq!(t.app.page().ed.text(), "正文");
+    t.click(Button, "文字颜色"); shot(&mut t, "p-color"); t.click(Button, "#ff0000"); settle(&mut t); assert_eq!(t.app.page().ed.current().1.color.as_deref(), Some("#ff0000"));
+    t.key(Key::Right); settle(&mut t); assert!(t.find(Button, "标黄").is_none());
+    // 表格：格子上点第 3 行第 4 列
+    t.key(Key::End); t.click(Button, "插入"); settle(&mut t); let r = t.find(Button, "选择表格大小").unwrap().rect();
+    let c = (r.x + 21.0 * 3.5, r.y + 21.0 * 2.5); t.move_to(c); shot(&mut t, "p-insert"); t.click_at(c); settle(&mut t);
+    let k = t.app.page().ed.blocks.iter().find(|b| b.kind == "table").cloned().unwrap(); assert_eq!((k.content.len(), k.content[0].content.len()), (3, 4));
+    t.click(Button, "表格"); shot(&mut t, "p-table"); t.click(Button, "三线表"); settle(&mut t); t.click(Button, "下方加行"); settle(&mut t); t.key(Key::Escape); settle(&mut t);
+    let k = t.app.page().ed.blocks.iter().find(|b| b.kind == "table").cloned().unwrap(); assert_eq!((k.content.len(), k.str("bd")), (4, Some("101000")));
+    t.click(Button, "页面"); shot(&mut t, "p-page"); t.click(Button, "横向"); settle(&mut t); t.click(Button, "窄"); settle(&mut t); t.key(Key::Escape); settle(&mut t);
+    let g = t.app.page().ed.attrs.page.clone(); assert!(g.w > g.h && g.left == 36.0);
+}
+#[test]
+fn sheet_panels() {
+    use cpui_test::Role::Button;
+    let mut t = app("spanels", 1240.0, 820.0);
+    t.app.new_file("sheet").unwrap(); settle(&mut t);
+    for (a, b) in [("名字", "分数"), ("甲", "55"), ("乙", "90"), ("丙", "80")] { t.type_text(a); t.key(Key::Tab); t.type_text(b); t.key(Key::Enter); t.key(Key::Left); }
+    settle(&mut t); let r = t.app.grid().at(2, 2, 4, 2); t.drag_at(r.0, r.1); settle(&mut t);
+    t.click(Button, "数字格式"); shot(&mut t, "s-format"); t.click(Button, "两位小数"); settle(&mut t); assert_eq!(t.app.grid().shown(2, 2), "55.00");
+    t.click(Button, "条件格式"); shot(&mut t, "s-rules"); t.click(Button, "以下标红"); settle(&mut t); assert!(t.app.grid().tinted(2, 2) && !t.app.grid().tinted(3, 2));
+    t.click(Button, "条件格式"); settle(&mut t); t.click(Button, "数据条"); shot(&mut t, "s-bars");
+    t.click(Button, "边框"); shot(&mut t, "s-border"); t.click(Button, "所有框线"); settle(&mut t);
+    // 选中三个数求和，写在下面；只选一个空格子也能算上面连着的
+    t.click(Button, "求和"); shot(&mut t, "s-sum"); t.click(Button, "自动求和"); settle(&mut t);
+    assert_eq!(t.app.grid().raw(5, 2), "=SUM(B2:B4)"); assert_eq!(t.app.grid().shown(5, 2), "225.00");
+    let c = t.app.grid().at(5, 2, 5, 2).0; t.click_at(c); t.key(Key::Delete); settle(&mut t); t.click(Button, "求和"); settle(&mut t); t.click(Button, "自动平均"); settle(&mut t);
+    assert_eq!(t.app.grid().raw(5, 2), "=AVERAGE(B2:B4)");
+    // 插入函数后接着写
+    let c = t.app.grid().at(2, 4, 2, 4).0; t.click_at(c); settle(&mut t); t.click(Button, "求和"); settle(&mut t); t.click(Button, "ROUND"); settle(&mut t); t.type_text("1.26,1)"); t.key(Key::Enter); settle(&mut t);
+    assert_eq!(t.app.grid().shown(2, 4), "1.3");
+    t.click(Button, "冻结"); shot(&mut t, "s-freeze"); t.click(Button, "首行"); settle(&mut t); shot(&mut t, "bar-sheet");
 }

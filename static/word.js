@@ -1,6 +1,7 @@
 // 文字文档编辑器：ProseMirror 负责编辑，服务端负责 docx 读写和 AI
 import * as PM from '/prosemirror.js';
-import { schema, sheetCss, effective, labelText, fmt, newNum, paraKeys, paste, single, LATIN, PX } from '/word-schema.js';
+import { schema, sheetCss, effective, labelText, fmt, newNum, paraKeys, paste, single, LATIN, PX, runCss } from '/word-schema.js';
+import { panel, tiles, rows, caption, note, button, upgrade, borderArt, lineArt, paperArt } from '/kit.js';
 import { $, el, toast, api, guard, closePopup, openPopup, popupMenu, palette, onRefocus } from '/ui.js';
 
 const { EditorState, Plugin, PluginKey, TextSelection, NodeSelection, EditorView, Decoration, DecorationSet, Slice, Fragment } = PM;
@@ -515,19 +516,16 @@ const SIZES = { A4: [595.3, 841.9], A3: [841.9, 1190.55], B5: [498.9, 708.65], '
 const MARGINS = { 普通: [72, 90, 72, 90], 适中: [72, 54, 72, 54], 窄: [36, 36, 36, 36], 公文: [104.9, 73.7, 99.2, 79.4] };
 const select = (opts, v) => { const s = el('select'); s.append(...opts.map(([value, t]) => el('option', { value, textContent: t }))); s.value = v; return s; };
 function pageForm(anchor) {
-  const g = A().page, land = g.w > g.h, [w, h] = land ? [g.h, g.w] : [g.w, g.h], near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 2);
-  const size = Object.keys(SIZES).find(k => near(SIZES[k], [w, h])) ?? '', mar = Object.keys(MARGINS).find(k => near(MARGINS[k], [g.top, g.right, g.bottom, g.left])) ?? '';
-  const f = {
-    size: select([...Object.keys(SIZES).map(k => [k, k]), ...(size ? [] : [['', '当前大小']])], size), dir: select([['p', '纵向'], ['l', '横向']], land ? 'l' : 'p'),
-    mar: select([...Object.keys(MARGINS).map(k => [k, k]), ...(mar ? [] : [['', '当前边距']])], mar),
-    head: el('input', { value: g.header }), foot: el('input', { value: g.footer }), num: el('input', { type: 'checkbox', checked: g.page_num }),
-  };
-  form(anchor, [['纸张', f.size], ['方向', f.dir], ['页边距', f.mar], ['页眉', f.head], ['页脚', f.foot], ['页码', f.num]], () => {
-    const n = { ...g };
-    [n.w, n.h] = SIZES[f.size.value] ?? [w, h]; if (f.dir.value === 'l') [n.w, n.h] = [n.h, n.w];
-    if (MARGINS[f.mar.value]) [n.top, n.right, n.bottom, n.left] = MARGINS[f.mar.value];
-    if (f.head.value !== g.header || f.foot.value !== g.footer || f.num.checked !== g.page_num) Object.assign(n, { header: f.head.value, footer: f.foot.value, page_num: f.num.checked, hf_changed: true, sec: { ...g.sec, hd: [f.head.value, ...(g.sec?.hd ?? ['', '', '']).slice(1)], ft: [f.foot.value + (f.num.checked ? (f.foot.value ? '  ' : '') + '\ue001' : ''), ...(g.sec?.ft ?? ['', '', '']).slice(1)] } });
-    go(view.state.tr.setDocAttribute('page', n), false);
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 2);
+  const set = v => go(view.state.tr.setDocAttribute('page', { ...A().page, ...v }), false);
+  panel(anchor, 336, (done, keep) => {
+    const g = A().page, land = g.w > g.h, short = [Math.min(g.w, g.h), Math.max(g.w, g.h)];
+    const head = el('input', { value: g.header, ariaLabel: '页眉' }), foot = el('input', { value: g.footer, ariaLabel: '页脚' }), num = el('input', { type: 'checkbox', checked: g.page_num });
+    const ok = () => { if (head.value !== g.header || foot.value !== g.footer || num.checked !== g.page_num) set({ header: head.value, footer: foot.value, page_num: num.checked, hf_changed: true, sec: { ...g.sec, hd: [head.value, ...(g.sec?.hd ?? ['', '', '']).slice(1)], ft: [foot.value + (num.checked ? (foot.value ? '  ' : '') + '\ue001' : ''), ...(g.sec?.ft ?? ['', '', '']).slice(1)] } }); };
+    return [caption('页边距'), tiles(4, Object.entries(MARGINS).map(([t, m]) => [t, paperArt(34, 48, m[0] / 842, m[1] / 595), keep(() => set({ top: m[0], right: m[1], bottom: m[2], left: m[3] })), near(m, [g.top, g.right, g.bottom, g.left])])),
+      caption('方向'), tiles(4, [['纵向', paperArt(30, 42, .12, .14), keep(() => land && set({ w: g.h, h: g.w })), !land], ['横向', paperArt(42, 30, .14, .12), keep(() => land || set({ w: g.h, h: g.w })), land]]),
+      caption('纸张'), note(...Object.entries(SIZES).map(([k, [w, h]]) => { const b = button({ '16K': '16 开', Letter: '信纸' }[k] ?? k, keep(() => set(land ? { w: h, h: w } : { w, h }))); b.ariaPressed = String(near([w, h], short)); return b; })),
+      caption('页眉页脚'), el('label', { className: 'line' }, '页眉', head), el('label', { className: 'line' }, '页脚', foot), el('label', { className: 'line' }, num, '显示页码'), button('更新页眉页脚', done(ok), 'primary')];
   });
 }
 
@@ -543,15 +541,16 @@ function borders(kind) {
 function tableMenu(anchor, at) {
   const hit = tableAt();
   if (!hit) return tablePicker(anchor);
-  const [pos, t] = hit;
-  popupMenu(anchor, [
-    ['在上方插入行', cmd(PM.addRowBefore)], ['在下方插入行', cmd(PM.addRowAfter)], ['在左侧插入列', cmd(PM.addColumnBefore)], ['在右侧插入列', cmd(PM.addColumnAfter)], null,
-    ['删除行', cmd(PM.deleteRow)], ['删除列', cmd(PM.deleteColumn)], ['删除表格', cmd(PM.deleteTable)], null,
-    ['合并单元格', () => PM.mergeCells(view.state, view.dispatch) || toast('先拖动选中要合并的多个单元格')], ['拆分单元格', () => PM.splitCell(view.state, view.dispatch) || toast('这个单元格没有合并过')], null,
-    ['全部框线', () => borders('all')], ['三线表', () => borders('three')], ['无框线', () => borders('none')], ['单元格底色…', () => palette(anchor ?? $('[data-w=table]'), c => { PM.setCellAttr('bg', c || null)(view.state, view.dispatch); })], null,
-    [t.attrs.align === 'center' ? '表格靠左' : '表格居中', () => go(view.state.tr.setNodeAttribute(pos, 'align', t.attrs.align === 'center' ? null : 'center'))],
-    [t.firstChild.attrs.head ? '取消重复表头' : '每页重复表头', () => go(view.state.tr.setNodeAttribute(pos + 1, 'head', t.firstChild.attrs.head ? null : true))],
-  ], at);
+  const [pos, t] = hit, mid = t.attrs.align === 'center', head = t.firstChild.attrs.head;
+  const from = anchor ?? { getBoundingClientRect: () => ({ left: at.x, bottom: at.y - 6 }) };
+  const say = (f, text) => () => f(view.state, view.dispatch) || toast(text);
+  panel(from, 316, (done, keep) => [
+    caption('加行加列'), el('div', { className: 'two' }, ...[['在上方加行', PM.addRowBefore], ['在下方加行', PM.addRowAfter], ['在左侧加列', PM.addColumnBefore], ['在右侧加列', PM.addColumnAfter]].map(([t, c]) => button(t, keep(cmd(c))))),
+    caption('边框'), tiles(3, [['全部框线', borderArt('111111'), done(() => borders('all'))], ['三线表', borderArt('110010'), done(() => borders('three'))], ['无框线', borderArt('000000'), done(() => borders('none'))]]),
+    caption('单元格'), note(button('合并', done(say(PM.mergeCells, '先拖动选中要合并的多个单元格'))), button('拆分', done(say(PM.splitCell, '这个单元格没有合并过'))), button('底色', () => palette(anchor ?? $('[data-w=table]'), c => { PM.setCellAttr('bg', c || null)(view.state, view.dispatch); }))),
+    note(button(mid ? '表格靠左' : '表格居中', done(() => go(view.state.tr.setNodeAttribute(pos, 'align', mid ? null : 'center')))), button(head ? '取消重复表头' : '每页重复表头', done(() => go(view.state.tr.setNodeAttribute(pos + 1, 'head', head ? null : true))))),
+    caption('删除'), note(button('删行', done(cmd(PM.deleteRow))), button('删列', done(cmd(PM.deleteColumn))), button('删表格', done(cmd(PM.deleteTable)))),
+  ]);
 }
 class TableBox extends PM.TableView {
   constructor(node, min) { super(node, min); this.look(node); }
@@ -712,9 +711,55 @@ function sync() {
   $('#scope').textContent = empty ? '整篇文档' : t ? `选中：${t.slice(0, 14)}${t.length > 14 ? '…' : ''}` : '选中的内容';
   status();
 }
-const spacing = b => popupMenu(b, [...[1, 1.15, 1.5, 2, 2.5].map(v => [`${v} 倍行距`, () => setPara({ line: v, linePt: null })]), ['固定 28 磅（公文）', () => setPara({ line: null, linePt: 28 })], null,
-  ['首行缩进 2 字符', () => setPara({ firstCh: 2, first: null })], ['取消首行缩进', () => setPara({ firstCh: 0, first: null })], null,
-  ['段后加间距', () => setPara({ after: 12 })], ['去掉段前段后间距', () => setPara({ before: 0, after: 0 })]]);
+const spacing = b => panel(b, 316, (done, keep) => {
+  const { p } = current(), num = (key, name) => { const i = el('input', { type: 'number', min: 0, max: 200, step: 3, value: p[key] ?? 0, ariaLabel: name }); i.onchange = () => i.value !== '' && setPara({ [key]: Math.max(0, Math.min(200, +i.value)) }); return el('label', { className: 'line' }, name, i, '磅'); };
+  const first = el('input', { type: 'checkbox', checked: p.firstCh > 0 }); first.onchange = () => setPara({ firstCh: first.checked ? 2 : 0, first: null });
+  return [caption('行距'), tiles(4, [1, 1.25, 1.5, 2].map(v => [`${v} 倍`, lineArt(v), keep(() => setPara({ line: v, linePt: null })), !p.linePt && (p.line ?? 1) === v])),
+    note(button('固定 28 磅（公文）', keep(() => setPara({ line: null, linePt: 28 })))),
+    el('label', { className: 'line' }, first, '首行缩进 2 个字'), num('before', '段前'), num('after', '段后')];
+});
+const famStyle = f => ({ fontFamily: `"${f}", ${/黑|雅|等线|Arial|Calibri/.test(f) ? 'sans-serif' : 'serif'}`, fontSize: '16px' });
+const pickStyle = sel => panel(sel, 360, done => [el('div', { className: 'styles' }, ...[...sel.options].filter(o => !o.hidden).map(o => {
+  const { r } = effective(A(), o.value), b = button(o.textContent, done(() => setStyle(o.value)));
+  b.style.cssText = runCss({ ascii: 'Times New Roman', ea: '宋体', ...r }); b.style.fontSize = Math.max(12, Math.min(23, (r.size ?? 10.5) * 1.25)) + 'px';
+  b.ariaPressed = String(sel.value === o.value); return b;
+}))]);
+const pickFont = sel => panel(sel, 240, done => [rows(FONTS.map(f => [f, '', done(() => setFont(f)), sel.value === f, famStyle(f)]))]);
+
+// 鼠标选中文字后，浮在旁边的小工具条
+const bubble = $('#bubble');
+let near = Infinity; // 鼠标离它最近到过多远
+const hideBubble = () => { bubble.hidden = true; near = Infinity; };
+function showBubble() {
+  const s = view?.state.selection;
+  if (!s || s.empty || !(s instanceof TextSelection) || !view.editable || !view.hasFocus()) return hideBubble();
+  const a = view.coordsAtPos(s.from), b = view.coordsAtPos(s.to), top = $('#page-view').getBoundingClientRect().top;
+  if (a.top < top - 4 || a.top > innerHeight - 80) return hideBubble();
+  const { r } = current(); for (const k of ['b', 'i', 'u', 'hl']) bubble.querySelector(`[data-b=${k}]`).ariaPressed = String(!!r[k]);
+  bubble.hidden = false;
+  const mid = Math.abs(a.top - b.top) < 2 ? (a.left + b.right) / 2 : a.left + 120, w = bubble.offsetWidth, h = bubble.offsetHeight;
+  bubble.style.left = Math.max(8, Math.min(mid - w / 2, innerWidth - w - 8)) + 'px';
+  bubble.style.top = (a.top - h - 10 > top ? a.top - h - 10 : a.bottom + 10) + 'px';
+}
+bubble.addEventListener('mousedown', e => e.preventDefault());
+bubble.addEventListener('click', e => {
+  const k = e.target.closest('[data-b]')?.dataset.b; if (!k) return;
+  if (k === 'ai') { hideBubble(); return $('#prompt').focus(); }
+  const { r } = current();
+  if (k === 'less' || k === 'more') { const n = r.size ?? 10.5; setRun('size', Math.max(5, Math.min(200, n + (k === 'more' ? 1 : -1) * (n >= 20 ? 2 : 1)))); }
+  else if (k === 'hl') setRun('hl', r.hl ? null : '#ffff00'); else toggle(k);
+  showBubble();
+});
+$('#doc').addEventListener('mouseup', () => setTimeout(showBubble));
+$('#page-view').addEventListener('scroll', hideBubble);
+// 它会盖住旁边的字，所以鼠标走开就收起来
+addEventListener('mousemove', e => {
+  if (bubble.hidden) return;
+  const b = bubble.getBoundingClientRect(), d = Math.hypot(Math.max(b.left - e.clientX, e.clientX - b.right, 0), Math.max(b.top - e.clientY, e.clientY - b.bottom, 0));
+  near = Math.min(near, d); if (d > near + 60) hideBubble();
+});
+addEventListener('keydown', hideBubble, true);
+addEventListener('pointerdown', e => { if (!bubble.contains(e.target)) hideBubble(); }, true);
 const acts = {
   undo: () => { PM.undo(view.state, view.dispatch); view.focus(); }, redo: () => { PM.redo(view.state, view.dispatch); view.focus(); },
   b: () => toggle('b'), i: () => toggle('i'), u: () => toggle('u'), s: () => toggle('s'),
@@ -729,6 +774,7 @@ bar.addEventListener('click', e => {
   if (!view.editable) return toast('AI 正在修改，完成后再编辑');
   acts[b.dataset.w](b);
 });
+upgrade(styleSel, pickStyle); upgrade(fontSel, pickFont);
 styleSel.onchange = () => setStyle(styleSel.value);
 fontSel.onchange = () => setFont(fontSel.value);
 sizeSel.onchange = () => setRun('size', +sizeSel.value);

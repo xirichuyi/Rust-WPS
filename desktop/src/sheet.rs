@@ -10,6 +10,7 @@ use rust_wps::store::Doc;
 use rust_wps::workbook::Book;
 use serde_json::{Value, json};
 
+use crate::kit::{self, Glyph};
 use crate::look::*;
 use crate::textedit::TextEdit;
 
@@ -124,6 +125,8 @@ pub struct Sheet {
     stats: (Option<(Cells, u64)>, String),
     pub grab_focus: bool,
     rename: Option<(usize, String)>,
+    /// 条件格式里和哪个数比
+    limit: f64,
     pub err: Option<String>,
     pub want_ai: bool,
     rev: u64,
@@ -144,7 +147,7 @@ impl Sheet {
             merges: vec![], frozen: (0, 0), lines: true, used: (1, 1), cells: HashMap::new(), loaded: None,
             sel: one(1, 1), active: (1, 1), head: (1, 1), scroll: (0.0, 0.0), size: (800.0, 500.0), origin: (0.0, 0.0), views: HashMap::new(),
             edit: None, preedit: String::new(), formula: String::new(), cell_ref: "A1".into(), drag: None, fill_to: None, clip: None,
-            stats: (None, String::new()), grab_focus: true, rename: None, err: None, want_ai: false, rev: 0, focused: true, hair: 1.0,
+            stats: (None, String::new()), grab_focus: true, rename: None, limit: 60.0, err: None, want_ai: false, rev: 0, focused: true, hair: 1.0,
         }
     }
     pub fn name(&self) -> String { self.names.get(self.sheet as usize).map(|n| n.0.clone()).unwrap_or_default() }
@@ -423,8 +426,8 @@ impl Sheet {
         for (icon, tip, key, on) in [(IconName::Bold, "加粗", "bold", st.b), (IconName::Italic, "倾斜", "italic", st.i), (IconName::Underline, "下划线", "underline", st.u)] {
             if tool(ui, icon, tip, on).clicked() { self.format(json!({key: !on})); }
         }
-        if let Some(c) = colors(ui, IconName::Font, st.fc, "文字颜色") { self.format(json!({"font_color": c})); }
-        if let Some(c) = colors(ui, IconName::Droplet, Some(st.bg.unwrap_or(LINE_2)), "填充颜色") { self.format(json!({"fill_color": c})); }
+        if let Some(c) = kit::colors(ui, IconName::Font, st.fc, "文字颜色") { self.format(json!({"font_color": c})); }
+        if let Some(c) = kit::colors(ui, IconName::Droplet, Some(st.bg.unwrap_or(LINE_2)), "填充颜色") { self.format(json!({"fill_color": c})); }
         gap(ui);
         for (icon, tip, key) in [(IconName::AlignLeft, "左对齐", "left"), (IconName::AlignCenter, "居中", "center"), (IconName::AlignRight, "右对齐", "right")] {
             let on = st.ha == key;
@@ -432,26 +435,93 @@ impl Sheet {
         }
         gap(ui);
         let merged = self.merges.iter().any(|m| m.intersects(self.sel));
-        if word(ui, "合并", "合并单元格，或取消合并", merged).clicked() { self.toggle_merge(); }
-        if word(ui, "换行", "自动换行", st.wrap).clicked() { self.format(json!({"wrap": !st.wrap})); }
-        let b = word(ui, "边框", "边框", false).response();
-        ui.dropdown_menu(&b).children(|ui| {
-            for (t, k) in [("所有框线", "all"), ("外侧框线", "outer"), ("下框线", "bottom"), ("无框线", "none")] {
-                if ui.menu_item(t).clicked() { self.run(json!({"op": "border", "ranges": [rect_name(self.sel)], "kind": k})); }
-            }
+        if kit::pad(ui, Glyph::Merge, "合并单元格：再按一次取消", merged, false).1 { self.toggle_merge(); }
+        if kit::pad(ui, Glyph::Wrap, "自动换行", st.wrap, false).1 { self.format(json!({"wrap": !st.wrap})); }
+        let (t, _) = kit::pad(ui, Glyph::Borders, "边框", false, true);
+        let mut op = None;
+        ui.popover(&t).w(312).children(|ui| {
+            // 上 下 左 右 横内 竖内
+            let all = [("所有框线", "all", [true; 6]), ("外侧框线", "outer", [true, true, true, true, false, false]), ("内部框线", "inner", [false, false, false, false, true, true]), ("无框线", "none", [false; 6]),
+                ("上框线", "top", [true, false, false, false, false, false]), ("下框线", "bottom", [false, true, false, false, false, false]), ("左框线", "left", [false, false, true, false, false, false]), ("右框线", "right", [false, false, false, true, false, false])];
+            ui.column().gap(8).children(|ui| for row in all.chunks(4) { ui.key(row[0].1, |ui| ui.row().gap(8).children(|ui| for (t, k, l) in row {
+                if ui.key(k, |ui| kit::tile(ui, t, (64.0, 46.0), false, |p, r| kit::border(p, r, *l))) { op = Some(json!({"op": "border", "ranges": [rect_name(self.sel)], "kind": k})); }
+            })); });
+            if op.is_some() { ui.close_popover(); }
         });
         gap(ui);
-        let mut nf = st.nf.clone();
-        let mut fmts: Vec<(String, &str)> = [("general", "常规"), ("0", "整数"), ("0.00", "两位小数"), ("#,##0.00", "千分位"), ("¥#,##0.00", "人民币"), ("0%", "百分比"), ("0.0%", "百分比 0.0"), ("yyyy-mm-dd", "日期"), ("@", "文本")].map(|(a, b)| (a.to_string(), b)).to_vec();
-        if !fmts.iter().any(|f| f.0 == nf) { fmts.push((nf.clone(), "自定义")); }
-        if ui.select(&mut nf, &fmts).small().w(108).aria_label("数字格式").changed() { self.format(json!({"number_format": nf})); }
-        if tool(ui, IconName::ArrowUp, "升序：按光标所在的列", false).clicked() { self.sort(false); }
-        if tool(ui, IconName::ArrowDown, "降序：按光标所在的列", false).clicked() { self.sort(true); }
+        if let Some(k) = kit::number_format(ui, &st.nf) { self.format(json!({"number_format": k})); }
+        let (t, _) = kit::pad(ui, Glyph::Rules, "条件格式：按数值自动上色", false, true);
+        ui.popover(&t).w(312).children(|ui| {
+            let range = rect_name(self.sel);
+            let (red, green, yellow) = (json!({"fill_color": "#FFC7CE", "font_color": "#9C0006"}), json!({"fill_color": "#C6EFCE", "font_color": "#006100"}), json!({"fill_color": "#FFEB9C", "font_color": "#7F6000"}));
+            let (r, g, y) = (Some(0xffc7ce), Some(0xc6efce), Some(0xffeb9c));
+            let all = [
+                ("数据条", json!({"kind": "data_bar", "color": "#63BE7B"}), [(0.4, Some(0x9ad8a8)), (0.9, Some(0x9ad8a8)), (0.6, Some(0x9ad8a8)), (0.25, Some(0x9ad8a8))]),
+                ("红黄绿", json!({"kind": "color_scale", "colors": ["#F8696B", "#FFEB84", "#63BE7B"]}), [(1.0, Some(0x8fd0a0)), (1.0, Some(0xffeb84)), (1.0, Some(0xfbb48a)), (1.0, Some(0xf98f90))]),
+                ("深浅色", json!({"kind": "color_scale", "colors": ["#FFFFFF", "#63BE7B"]}), [(1.0, Some(0x7cc992)), (1.0, Some(0xa9dcb8)), (1.0, Some(0xd3eedb)), (1.0, Some(0xf0f9f3))]),
+                ("高于平均", json!({"kind": "above_average", "style": green}), [(1.0, g), (0.0, None), (1.0, g), (0.0, None)]),
+                ("低于平均", json!({"kind": "below_average", "style": red}), [(0.0, None), (1.0, r), (0.0, None), (1.0, r)]),
+                ("重复的值", json!({"kind": "duplicates", "style": yellow}), [(1.0, y), (0.0, None), (1.0, y), (0.0, None)]),
+            ];
+            ui.column().w_fill().gap(8).children(|ui| {
+                for row in all.chunks(3) { ui.key(row[0].0, |ui| ui.row().gap(8).children(|ui| for (t, rule, look) in row {
+                    if ui.key(t, |ui| kit::tile(ui, t, (88.0, 54.0), false, |p, r| kit::rule(p, r, *look))) { op = Some(json!({"op": "conditional_format", "range": range, "rule": rule})); }
+                })); }
+                ui.row().w_fill().gap(6).items_center().children(|ui| {
+                    ui.number_input(&mut self.limit, -1e12..=1e12).no_steppers().small().w(92).aria_label("比较的数");
+                    for (t, c) in [("以上标绿", "greater_or_equal"), ("以下标红", "less")] {
+                        if ui.button(t).small().outline().clicked() { op = Some(json!({"op": "conditional_format", "range": range, "rule": {"kind": "compare", "compare": c, "value": self.limit.to_string(), "style": if c == "less" { &red } else { &green }}})); }
+                    }
+                });
+                if ui.button("去掉选中区域的条件格式").small().ghost().icon(IconName::Eraser).clicked() { op = Some(json!({"op": "clear_conditional_formats", "range": range})); }
+            });
+            if op.is_some() { ui.close_popover(); }
+        });
+        if let Some((f, now)) = kit::sums(ui) { if now { self.total(f); } else { self.start(Some(&format!("={f}("))); self.grab_focus = true; } }
+        if kit::pad(ui, Glyph::Asc, "升序：按光标所在的列", false, false).1 { self.sort(false); }
+        if kit::pad(ui, Glyph::Desc, "降序：按光标所在的列", false, false).1 { self.sort(true); }
         let (r, c) = self.active;
-        if tool(ui, IconName::Snowflake, "冻结光标上方和左侧的行列，再按一次取消", self.frozen != (0, 0)).clicked() {
-            let v = if self.frozen != (0, 0) { (0, 0) } else if (r, c) == (1, 1) { (1, 0) } else { (r - 1, c - 1) };
-            self.run(json!({"op": "freeze", "rows": v.0, "columns": v.1}));
-        }
+        let t = tool(ui, IconName::Snowflake, "冻结：滚动时表头不动", self.frozen != (0, 0)).response();
+        ui.popover(&t).w(312).children(|ui| {
+            ui.row().gap(8).children(|ui| for (t, v) in [("不冻结", (0, 0)), ("首行", (1, 0)), ("首列", (0, 1)), ("到光标处", (r - 1, c - 1))] {
+                let own = t == "到光标处";
+                let on = self.frozen == v && !(own && (v.0 + v.1 < 2 || v == (0, 0)));
+                if ui.key(t, |ui| kit::tile(ui, t, (64.0, 50.0), on, |p, b| if own { kit::frozen(p, b, 2, 2) } else { kit::frozen(p, b, v.0, v.1) })) { op = Some(json!({"op": "freeze", "rows": v.0, "columns": v.1})); }
+            });
+            if op.is_some() { ui.close_popover(); }
+        });
+        if let Some(o) = op { self.run(o); self.grab_focus = true; }
+    }
+    /// 自动计算。选了多个格子就算这些，结果写在下面（只选一行时写在右边）；只有一个格子就算它上面或左边连着的数
+    fn total(&mut self, f: &str) {
+        self.commit();
+        let s = self.sel.clamp(self.used.0, self.used.1);
+        // 引擎一次最多给四万格
+        const FAR: i32 = 30_000;
+        // 数据可能比屏幕上载入的长，直接问引擎哪些格子是数
+        let single = self.sel.r1 == self.sel.r2 && self.sel.c1 == self.sel.c2;
+        let (r, c) = self.active;
+        let ask = if single { vec![Cells { r1: (r - FAR).max(1), c1: c, r2: r, c2: c }, Cells { r1: r, c1: (c - 1000).max(1), r2: r, c2: c }] } else { vec![Cells { r2: s.r2.min(s.r1 + FAR / (s.c2 - s.c1 + 1)), ..s }] };
+        let seen: std::collections::HashSet<(i32, i32)> = match self.doc.book().view(self.sheet, &ask) {
+            Ok(v) => v["cells"].as_array().into_iter().flatten().filter(|c| c[3] == "n" && c[4].as_str().is_some_and(|t| !t.is_empty())).filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect(),
+            Err(e) => { self.err = Some(e); return; }
+        };
+        let num = |r: i32, c: i32| seen.contains(&(r, c));
+        let mut cells: Vec<((i32, i32), String)> = vec![];
+        let put = |a: Cells| format!("={f}({})", rect_name(a));
+        if single {
+            let (up, left) = ((1..r).rev().take_while(|r| num(*r, c)).count() as i32, (1..c).rev().take_while(|c| num(r, *c)).count() as i32);
+            if up >= FAR - 1 { self.err = Some("这一列太长，请先选中要算的数字".into()); return; }
+            if up > 0 { cells.push(((r, c), put(Cells { r1: r - up, c1: c, r2: r - 1, c2: c }))); }
+            else if left > 0 { cells.push(((r, c), put(Cells { r1: r, c1: c - left, r2: r, c2: c - 1 }))); }
+        } else if s.r1 == s.r2 { cells.push(((s.r1, s.c2 + 1), put(s))); }
+        else { for c in s.c1..=s.c2 { if (s.r1..=s.r2).any(|r| num(r, c)) { cells.push(((s.r2 + 1, c), put(Cells { r1: s.r1, c1: c, r2: s.r2, c2: c }))); } } }
+        if cells.is_empty() { self.err = Some("先选中要算的数字".into()); return; }
+        if let Some((at, _)) = cells.iter().find(|c| c.0 != self.active && !self.content(c.0).is_empty()) { self.err = Some(format!("{} 里已经有内容，先清空或者选别的地方", cell_name(at.0, at.1))); return; }
+        let at = cells[0].0;
+        let ops: Vec<Value> = cells.into_iter().map(|(p, v)| json!({"op": "set_cells", "start": cell_name(p.0, p.1), "values": [[v]]})).collect();
+        if self.run(json!(ops)) { self.select(at, false); }
+        self.grab_focus = true;
     }
 
     pub fn ui(&mut self, ui: &mut Ui<'_>) {
@@ -700,12 +770,12 @@ impl Sheet {
     fn menu(&mut self, ui: &mut Ui<'_>, area: &Response) {
         ui.context_menu(area).children(|ui| {
             let s = self.sel;
-            if ui.menu_item("让 AI 改这里…").clicked() { self.want_ai = true; }
+            if ui.menu_item("让 AI 改这里…").icon(IconName::Sparkle).clicked() { self.want_ai = true; }
             ui.menu_separator();
             for (t, cut) in [("剪切", true), ("复制", false)] {
                 if ui.menu_item(t).clicked() && let Some(t) = self.copy(cut) { ui.copy_text(t); }
             }
-            if ui.menu_item("粘贴").clicked() && let Some(t) = ui.clipboard_text() { self.paste(&t); }
+            if ui.menu_item("粘贴").icon(IconName::Clipboard).clicked() && let Some(t) = ui.clipboard_text() { self.paste(&t); }
             ui.menu_separator();
             let rows = if s.r2 == MAX_ROW { 1 } else { s.height() };
             let cols = if s.c2 == MAX_COL { 1 } else { s.width() };
@@ -1039,6 +1109,7 @@ impl Sheet {
     pub fn shown(&self, r: i32, c: i32) -> &str { self.cells.get(&(r, c)).map_or("", |c| &c.text) }
     pub fn raw(&self, r: i32, c: i32) -> String { self.content((r, c)) }
     pub fn bold(&self, r: i32, c: i32) -> bool { self.cells.get(&(r, c)).is_some_and(|c| c.st.b) }
+    pub fn tinted(&self, r: i32, c: i32) -> bool { self.cells.get(&(r, c)).is_some_and(|c| c.st.bg.is_some()) }
     pub fn paste_clip(&mut self) { let t = self.clip.as_ref().map(|c| c.text.clone()).unwrap_or_default(); self.paste(&t); }
     /// 两个单元格中心在窗口里的位置
     pub fn at(&self, r1: i32, c1: i32, r2: i32, c2: i32) -> ((f32, f32), (f32, f32)) {

@@ -4,6 +4,7 @@ mod app;
 mod doc;
 mod edit;
 mod fonts;
+mod kit;
 mod layout;
 mod look;
 mod sheet;

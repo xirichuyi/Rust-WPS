@@ -8,12 +8,13 @@ use std::time::{Duration, Instant};
 use cpui::{Bitmap, Color, CursorIcon, Font, FontWeight, Frame, IconName, Key, Rect, Response, Shortcut, Sizing, Ui};
 use rust_wps::store::Doc;
 use rust_wps::word::Word;
-use rust_wps::word::model::Node;
+use rust_wps::word::model::{Node, Para};
 use serde_json::{Value, json};
 
 use crate::edit::{Editor, Pos};
-use crate::fonts::{self, FAMILIES, SONG};
+use crate::fonts::{self, SONG};
 use crate::layout::{Engine, Glyphs, Item, Layout, Line, PX, color, units};
+use crate::kit::{self, Glyph};
 use crate::look::*;
 
 pub const TAG: u32 = 2;
@@ -53,6 +54,12 @@ pub struct Page {
     pub want_ai: bool,
     zoom: f32,
     link: Option<String>,
+    /// 工具栏的面板开着
+    panel: bool,
+    /// 选区是用鼠标选的，显示浮动工具条
+    bubble: bool,
+    /// 鼠标离浮动条最近到过多远
+    near: f32,
 }
 #[derive(Default)]
 struct Find { q: String, to: String, hits: Vec<(Pos, Pos)>, at: usize, rev: u64, focus: bool }
@@ -63,7 +70,7 @@ impl Page {
         Ok(Page {
             doc, ed, engine: Engine::default(), lay: Layout::default(), laid: 0, scroll: (0.0, 0.0), size: (800.0, 600.0), origin: (0.0, 0.0),
             drag: None, goal: None, preedit: String::new(), clip: None, bitmaps: RefCell::default(), scaled: RefCell::default(), find: None,
-            grab_focus: true, focused: true, blink: Instant::now(), click: (Instant::now(), (-9.0, -9.0), 0), err: None, rev: 0, words: (0, 0), want_template: false, want_ai: false, zoom: 1.0, link: None,
+            grab_focus: true, focused: true, blink: Instant::now(), click: (Instant::now(), (-9.0, -9.0), 0), err: None, rev: 0, words: (0, 0), want_template: false, want_ai: false, zoom: 1.0, link: None, panel: false, bubble: false, near: f32::MAX,
         })
     }
     pub fn relayout(&mut self, fs: &cpui::FontSystem) {
@@ -123,15 +130,8 @@ impl Page {
         let cur = self.ed.at(&self.ed.range().0).and_then(|n| n.str("style").map(str::to_string));
         let mut style = cur.or_else(|| attrs.styles.iter().find(|s| s.default && s.kind == "paragraph").map(|s| s.id.clone())).unwrap_or_default();
         let list: Vec<(String, String)> = attrs.styles.iter().filter(|s| s.kind == "paragraph" && (!s.hidden || s.id == style)).map(|s| (s.id.clone(), style_name(&s.name))).collect();
-        if ui.select(&mut style, &list).small().w(106).aria_label("段落样式").changed() { self.ed.set_style(&style); }
-        let name = r.ea.clone().unwrap_or_else(|| "宋体".into());
-        let mut font = name.clone();
-        let mut names: Vec<(String, String)> = FAMILIES.iter().map(|f| (f.0.to_string(), f.0.to_string())).collect();
-        if !names.iter().any(|n| n.0 == font) { names.insert(0, (font.clone(), font.clone())); }
-        if ui.select(&mut font, &names).small().w(112).aria_label("字体").changed() {
-            let cjk = FAMILIES.iter().any(|f| f.0 == font && f.1);
-            self.ed.set_font(&font, cjk);
-        }
+        if let Some(id) = kit::styles(ui, &attrs, &style, &list) { style = id; self.ed.set_style(&style); }
+        if let Some((font, cjk)) = kit::families(ui, r.ea.as_deref().unwrap_or("宋体")) { self.ed.set_font(font, cjk); }
         let mut size = (r.size.unwrap_or(10.5) * 10.0) as i64;
         let mut sizes: Vec<(i64, String)> = SIZES.iter().map(|(n, v)| ((v * 10.0) as i64, n.to_string())).collect();
         if !sizes.iter().any(|s| s.0 == size) { sizes.insert(0, (size, format!("{}", size as f64 / 10.0))); }
@@ -139,8 +139,8 @@ impl Page {
         for (icon, tip, k, on) in [(IconName::Bold, "加粗", "b", r.b), (IconName::Italic, "倾斜", "i", r.i), (IconName::Underline, "下划线", "u", r.u), (IconName::Strikethrough, "删除线", "s", r.s)] {
             if tool(ui, icon, tip, on == Some(true)).clicked() { self.ed.toggle(k); }
         }
-        if let Some(c) = colors(ui, IconName::Font, color(r.color.as_deref()), "文字颜色") { self.ed.set_value("color", if c.is_empty() { Value::Null } else { json!(c.to_lowercase()) }); }
-        if let Some(c) = colors(ui, IconName::Highlight, Some(color(r.hl.as_deref()).unwrap_or(LINE_2)), "突出显示") { self.ed.set_value("hl", if c.is_empty() { Value::Null } else { json!(c.to_lowercase()) }); }
+        if let Some(c) = kit::colors(ui, IconName::Font, color(r.color.as_deref()), "文字颜色") { self.ed.set_value("color", if c.is_empty() { Value::Null } else { json!(c.to_lowercase()) }); }
+        if let Some(c) = kit::colors(ui, IconName::Highlight, Some(color(r.hl.as_deref()).unwrap_or(LINE_2)), "突出显示") { self.ed.set_value("hl", if c.is_empty() { Value::Null } else { json!(c.to_lowercase()) }); }
         gap(ui);
         for (icon, tip, k) in [(IconName::AlignLeft, "左对齐", "left"), (IconName::AlignCenter, "居中", "center"), (IconName::AlignRight, "右对齐", "right"), (IconName::AlignJustify, "两端对齐", "justify")] {
             if tool(ui, icon, tip, p.align.as_deref().unwrap_or("left") == k).clicked() { self.ed.set_para(|_, st| json!({"align": (st.align.as_deref().unwrap_or("left") != k).then_some(k)})); }
@@ -148,58 +148,143 @@ impl Page {
         for (icon, tip, k) in [(IconName::List, "项目符号", "bullet"), (IconName::ListOrdered, "编号", "decimal")] {
             if tool(ui, icon, tip, self.ed.in_list(k)).clicked() { self.ed.toggle_list(k); }
         }
-        if tool(ui, IconName::Outdent, "减少缩进", false).clicked() { self.ed.indent(-1); }
-        if tool(ui, IconName::Indent, "增加缩进", false).clicked() { self.ed.indent(1); }
-        let line = word(ui, "段落", "行距和首行缩进", false).response();
-        ui.dropdown_menu(&line).children(|ui| {
-            for v in [1.0, 1.15, 1.25, 1.5, 2.0, 2.5] {
-                let on = p.line_pt.is_none() && p.line.unwrap_or(1.0) == v;
-                if ui.menu_item(format_args!("{}{v} 倍行距", if on { "✓ " } else { "　" })).clicked() { self.ed.set_para(|_, _| json!({"line": v, "linePt": null})); }
-            }
-            ui.menu_separator();
-            let on = p.first_ch.unwrap_or(0.0) > 0.0;
-            if ui.menu_item(if on { "取消首行缩进" } else { "首行缩进 2 字符" }).clicked() { self.ed.set_para(|_, st| json!({"firstCh": if on { st.first_ch.map(|_| 0) } else { Some(2) }, "first": null})); }
-            if ui.menu_item("段前段后各加 6 磅").clicked() { self.ed.set_para(|_, _| json!({"before": 6, "after": 6})); }
-            if ui.menu_item("去掉段前段后间距").clicked() { self.ed.set_para(|_, st| json!({"before": st.before.map(|_| 0), "after": st.after.map(|_| 0)})); }
-            ui.menu_separator();
-            if ui.menu_item("清除格式").clicked() { self.ed.clear_format(); }
-        });
+        let mut open = false;
+        let (t, _) = kit::pad(ui, Glyph::Spacing, "段落：行距、缩进、段前段后", false, true);
+        open |= ui.popover(&t).w(292).children(|ui| self.para_panel(ui, &p)).is_some();
         gap(ui);
-        let ins = word(ui, "插入", "图片、表格、分页、目录", false).response();
-        ui.dropdown_menu(&ins).children(|ui| {
-            if ui.menu_item("图片…").clicked() { ui.show_file_dialog("image", cpui::FileDialog::open_file().title("插入图片").filter("图片", &["png", "jpg", "jpeg"])); }
-            for (r, c) in [(3, 3), (4, 4), (5, 5), (8, 4)] { if ui.menu_item(format_args!("表格 {r} 行 {c} 列")).clicked() { self.ed.insert_table(r, c); } }
+        let t = ui.button("插入").small().ghost().icon(IconName::Plus).tooltip("表格、图片、分页、目录").response();
+        ui.popover(&t).w(244).children(|ui| {
+            if let Some((r, c)) = kit::table_size(ui) { self.ed.insert_table(r, c); ui.close_popover(); }
             ui.menu_separator();
-            if ui.menu_item("分页符").clicked() { self.ed.page_break(); }
-            if ui.menu_item(if self.has_toc() { "更新目录" } else { "目录" }).clicked() {
+            if ui.menu_item("图片…").icon(IconName::Image).clicked() { ui.show_file_dialog("image", cpui::FileDialog::open_file().title("插入图片").filter("图片", &["png", "jpg", "jpeg"])); }
+            if ui.menu_item("分页符").icon(IconName::Divider).clicked() { self.ed.page_break(); }
+            if ui.menu_item(if self.has_toc() { "更新目录" } else { "目录" }).icon(IconName::TableOfContents).clicked() {
                 let fs = ui.font_system().clone();
                 let new = !self.has_toc();
                 if let Err(e) = self.toc(&fs, new) { self.err = Some(e); }
             }
         });
-        let pg = word(ui, "页面", "页边距和纸张方向", false).response();
-        ui.dropdown_menu(&pg).children(|ui| {
-            let mut set = None;
-            for (t, v, h) in [("普通边距", 72.0, 90.0), ("窄边距", 36.0, 36.0), ("公文边距", 104.9, 79.4)] { if ui.menu_item(t).clicked() { set = Some((Some((v, h)), false)); } }
-            ui.menu_separator();
-            let wide = attrs.page.w > attrs.page.h;
-            if ui.menu_item(if wide { "改成纵向" } else { "改成横向" }).clicked() { set = Some((None, true)); }
-            if let Some((m, turn)) = set && let Err(e) = self.ed.set_page(|p| {
-                if let Some((v, h)) = m { (p.top, p.bottom, p.left, p.right) = (v, v, h, h); }
-                if turn { std::mem::swap(&mut p.w, &mut p.h); }
-            }) { self.err = Some(e); }
-        });
+        let t = ui.button("页面").small().ghost().icon(IconName::File).tooltip("纸张、方向、页边距").response();
+        open |= ui.popover(&t).w(292).children(|ui| self.page_panel(ui)).is_some();
         if self.ed.table().is_some() {
-            let t = word(ui, "表格", "增删行列、边框", true).response();
-            ui.dropdown_menu(&t).children(|ui| {
-                for (t, k) in [("在上方插入行", "row-above"), ("在下方插入行", "row-below"), ("在左侧插入列", "col-left"), ("在右侧插入列", "col-right"), ("", ""), ("删除行", "del-row"), ("删除列", "del-col"), ("删除表格", "del-table"), ("", ""), ("所有框线", "all"), ("三线表", "three"), ("无框线", "none"), ("表格居中", "center")] {
-                    if t.is_empty() { ui.menu_separator(); } else if ui.menu_item(t).clicked() && let Err(e) = self.ed.table_op(k) { self.err = Some(e); }
-                }
-            });
+            let t = ui.button("表格").small().variant(cpui::ButtonVariant::Secondary).icon(IconName::Table).tooltip("增删行列、边框").response();
+            open |= ui.popover(&t).w(292).children(|ui| self.table_panel(ui)).is_some();
         }
-        if ui.button("套用模板").small().outline().tooltip("上传学校或单位的模板，把这篇文档改成它的格式").clicked() { self.want_template = true; }
+        if ui.button("套用模板").small().outline().icon(IconName::Brush).tooltip("上传学校或单位的模板，把这篇文档改成它的格式").clicked() { self.want_template = true; }
         if tool(ui, IconName::Search, "查找和替换", self.find.is_some()).clicked() { self.toggle_find(); }
-        if self.ed.rev != before || self.ed.stored != stored { self.grab_focus = true; }
+        // 面板开着时可以接着调，关上以后光标才回到正文
+        if self.ed.rev != before || self.ed.stored != stored || self.panel && !open { self.grab_focus = !open; }
+        self.panel = open;
+    }
+    fn para_panel(&mut self, ui: &mut Ui<'_>, p: &Para) {
+        ui.column().w_fill().gap(10).children(|ui| {
+            kit::caption(ui, "行距");
+            ui.row().gap(6).children(|ui| for v in [1.0, 1.25, 1.5, 2.0] {
+                let on = p.line_pt.is_none() && p.line.unwrap_or(1.0) == v;
+                ui.key((v * 100.0) as i32, |ui| if kit::tile(ui, &format!("{v} 倍"), (60.0, 46.0), on, |g, r| kit::leading(g, r, v as f32)) { self.ed.set_para(|_, _| json!({"line": v, "linePt": null})); });
+            });
+            let on = p.first_ch.unwrap_or(0.0) > 0.0;
+            let mut first = on;
+            if ui.switch(&mut first, "首行缩进 2 个字").changed() { self.ed.set_para(|_, st| json!({"firstCh": if on { st.first_ch.map(|_| 0) } else { Some(2) }, "first": null})); }
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.text("整段缩进").w_fill();
+                if tool(ui, IconName::Outdent, "减少缩进", false).clicked() { self.ed.indent(-1); }
+                if tool(ui, IconName::Indent, "增加缩进", false).clicked() { self.ed.indent(1); }
+            });
+            for (name, key, now) in [("段前", "before", p.before), ("段后", "after", p.after)] {
+                let mut v = now.unwrap_or(0.0);
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.text(name).w_fill();
+                    if ui.number_input(&mut v, 0.0..=200.0).step(3.0).decimals(1).small().w(118).aria_label(name).changed() { self.ed.set_para(|_, _| json!({key: v})); }
+                    ui.text("磅").muted();
+                });
+            }
+            if ui.button("清除格式").small().outline().icon(IconName::Eraser).w_fill().clicked() { self.ed.clear_format(); }
+        });
+    }
+    fn page_panel(&mut self, ui: &mut Ui<'_>) {
+        let g = self.ed.attrs.page.clone();
+        let near = |a: f64, b: f64| (a - b).abs() < 2.0;
+        let (wide, short, long) = (g.w > g.h, g.w.min(g.h), g.w.max(g.h));
+        // 宽、高、上下边距、左右边距
+        let mut set: Option<(f64, f64, Option<(f64, f64)>)> = None;
+        ui.column().w_fill().gap(10).children(|ui| {
+            kit::caption(ui, "页边距");
+            ui.row().gap(8).children(|ui| for (t, v, h) in [("普通", 72.0, 90.0), ("窄", 36.0, 36.0), ("公文", 104.9, 79.4)] {
+                let on = near(g.top, v) && near(g.left, h);
+                if ui.key(t, |ui| kit::tile(ui, t, (81.0, 68.0), on, |p, r| kit::paper(p, r, (38.0, 54.0), (v as f32 / 842.0, h as f32 / 595.0)))) { set = Some((g.w, g.h, Some((v, h)))); }
+            });
+            kit::caption(ui, "方向");
+            ui.row().gap(8).children(|ui| for (t, w) in [("纵向", false), ("横向", true)] {
+                if ui.key(t, |ui| kit::tile(ui, t, (81.0, 60.0), wide == w, |p, r| kit::paper(p, r, if w { (46.0, 33.0) } else { (33.0, 46.0) }, (0.12, 0.14)))) && wide != w { set = Some((g.h, g.w, None)); }
+            });
+            kit::caption(ui, "纸张");
+            ui.row().gap(6).children(|ui| for (t, w, h) in [("A4", 595.3, 841.9), ("A3", 841.9, 1190.6), ("16 开", 521.6, 737.0), ("信纸", 612.0, 792.0)] {
+                let on = near(short, w) && near(long, h);
+                let b = ui.button(t).small();
+                if (if on { b.primary() } else { b.outline() }).clicked() && !on { set = Some(if wide { (h, w, None) } else { (w, h, None) }); }
+            });
+        });
+        if let Some((w, h, m)) = set && let Err(e) = self.ed.set_page(|p| {
+            (p.w, p.h) = (w, h);
+            if let Some((v, h)) = m { (p.top, p.bottom, p.left, p.right) = (v, v, h, h); }
+        }) { self.err = Some(e); }
+    }
+    fn table_panel(&mut self, ui: &mut Ui<'_>) {
+        let mut op = None;
+        ui.column().w_fill().gap(8).children(|ui| {
+            kit::caption(ui, "加行加列");
+            for row in [[("上方加行", "row-above", IconName::ArrowUp), ("下方加行", "row-below", IconName::ArrowDown)], [("左侧加列", "col-left", IconName::ArrowLeft), ("右侧加列", "col-right", IconName::ArrowRight)]] {
+                ui.key(row[0].1, |ui| ui.row().gap(8).children(|ui| for (t, k, i) in row { if ui.button(t).small().outline().icon(i).w(126).clicked() { op = Some(k); } }));
+            }
+            kit::caption(ui, "边框");
+            ui.row().gap(8).children(|ui| for (t, k, l) in [("所有框线", "all", [true; 6]), ("三线表", "three", [true, true, false, false, true, false]), ("无框线", "none", [false; 6])] {
+                if ui.key(k, |ui| kit::tile(ui, t, (81.0, 48.0), false, |p, r| kit::border(p, r, l))) { op = Some(k); }
+            });
+            ui.separator();
+            ui.row().gap(6).children(|ui| for (t, k) in [("居中", "center"), ("删行", "del-row"), ("删列", "del-col"), ("删表格", "del-table")] {
+                let b = ui.button(t).small();
+                if (if k == "center" { b.outline() } else { b.ghost() }).clicked() { op = Some(k); }
+            });
+        });
+        if let Some(k) = op && let Err(e) = self.ed.table_op(k) { self.err = Some(e); }
+    }
+    /// 选中文字后浮在上方的小工具条
+    fn bubble(&mut self, ui: &mut Ui<'_>, area: &Response) {
+        if self.ed.empty() || self.drag.is_some() || !self.bubble { return; }
+        let (a, b) = self.ed.range();
+        let Some(i) = self.lay.leaf(&a.path) else { return };
+        let (x, y, h) = self.lay.caret(i, a.off);
+        let end = self.lay.leaf(&b.path).map_or(x, |j| { let c = self.lay.caret(j, b.off); if (c.1 - y).abs() < 2.0 { c.0 } else { x + 200.0 } });
+        let z = self.zoom;
+        let (left, top, h) = (self.left() + (x + end) / 2.0 * z - 150.0, y * z - self.scroll.1, h * z);
+        // 起点滚出去了就不显示；上面放不下就放到下面
+        if top < -4.0 || top > self.size.1 { return; }
+        let top = if top > 54.0 { top - 50.0 } else { top + h + 12.0 };
+        let left = left.clamp(8.0, (self.size.0 - 316.0).max(8.0));
+        let r = self.ed.current().1;
+        let b = area.rect();
+        // 它会盖住旁边的字，所以鼠标走开就收起来
+        if let Some((px, py)) = ui.pointer() {
+            let (dx, dy) = ((b.x + left - px).max(px - b.x - left - 316.0).max(0.0), (b.y + top - py).max(py - b.y - top - 38.0).max(0.0));
+            let far = dx.hypot(dy);
+            self.near = self.near.min(far);
+            if far > self.near + 60.0 { self.bubble = false; return; }
+        }
+        let mut done = false;
+        card(ui.overlay_for(area, cpui::Place::At(b.x + left, b.y + top)), 12).children(|ui| ui.row().px(5).py(4).gap(1).items_center().children(|ui| {
+            if ui.button("让 AI 改").small().ghost().icon(IconName::Sparkle).tooltip("说一句话，只改选中的这段").clicked() { self.want_ai = true; done = true; }
+            gap(ui);
+            for (icon, tip, k, on) in [(IconName::Bold, "加粗", "b", r.b), (IconName::Italic, "倾斜", "i", r.i), (IconName::Underline, "下划线", "u", r.u)] {
+                if tool(ui, icon, tip, on == Some(true)).clicked() { self.ed.toggle(k); self.grab_focus = true; }
+            }
+            for (t, tip, d) in [("A−", "字小一点", -1.0), ("A+", "字大一点", 1.0)] {
+                if word(ui, t, tip, false).clicked() { let s = r.size.unwrap_or(10.5); self.ed.set_value("size", json!((s + d * if s >= 20.0 { 2.0 } else { 1.0 }).clamp(5.0, 200.0))); self.grab_focus = true; }
+            }
+            if tool(ui, IconName::Highlight, "标黄", r.hl.is_some()).clicked() { self.ed.set_value("hl", if r.hl.is_some() { Value::Null } else { json!("#ffff00") }); self.grab_focus = true; }
+            if tool(ui, IconName::Eraser, "清除格式", false).clicked() { self.ed.clear_format(); self.grab_focus = true; }
+        }));
+        if done { self.bubble = false; }
     }
     fn toggle_find(&mut self) {
         self.find = match self.find.take() {
@@ -285,7 +370,10 @@ impl Page {
         if area.focused() && self.ed.empty() { ui.request_repaint_after(BLINK); }
         let before = (self.ed.anchor.clone(), self.ed.head.clone(), self.ed.rev);
         self.mouse(ui, &area);
+        if before.0 != self.ed.anchor || before.1 != self.ed.head { (self.bubble, self.near) = (true, f32::MAX); }
+        let picked = (self.ed.anchor.clone(), self.ed.head.clone());
         self.keys(ui, &area);
+        if picked != (self.ed.anchor.clone(), self.ed.head.clone()) { self.bubble = false; }
         self.relayout(&fs);
         if before != (self.ed.anchor.clone(), self.ed.head.clone(), self.ed.rev) {
             self.rev += 1;
@@ -295,17 +383,18 @@ impl Page {
         if area.focused() && let Some((x, y, h)) = self.caret() { ui.set_ime_caret(&area, Rect::new(x, y, 2.0, h)); }
         ui.context_menu(&area).children(|ui| {
             let empty = self.ed.empty();
-            if ui.menu_item("让 AI 改这里…").clicked() { self.want_ai = true; }
+            if ui.menu_item("让 AI 改这里…").icon(IconName::Sparkle).clicked() { self.want_ai = true; }
             ui.menu_separator();
-            if ui.menu_item("剪切").disabled(empty).clicked() { self.copy(ui, true); }
-            if ui.menu_item("复制").disabled(empty).clicked() { self.copy(ui, false); }
-            if ui.menu_item("粘贴").clicked() && let Some(t) = ui.clipboard_text() { self.paste(&t); }
+            if ui.menu_item("剪切").icon(IconName::Scissors).disabled(empty).clicked() { self.copy(ui, true); }
+            if ui.menu_item("复制").icon(IconName::Copy).disabled(empty).clicked() { self.copy(ui, false); }
+            if ui.menu_item("粘贴").icon(IconName::Clipboard).clicked() && let Some(t) = ui.clipboard_text() { self.paste(&t); }
             if ui.menu_item("只粘贴文字").clicked() && let Some(t) = ui.clipboard_text() { self.ed.paste_text(&t); }
             if self.ed.table().is_some() {
                 ui.menu_separator();
                 for (t, k) in [("在下方插入行", "row-below"), ("在右侧插入列", "col-right"), ("删除行", "del-row"), ("删除列", "del-col")] { if ui.menu_item(t).clicked() && let Err(e) = self.ed.table_op(k) { self.err = Some(e); } }
             }
         });
+        self.bubble(ui, &area);
         if let Some(u) = self.link.take() { open_url(&u); }
         area.mark_changed();
         if self.words.0 != self.ed.rev { self.words = (self.ed.rev, self.ed.words()); }
